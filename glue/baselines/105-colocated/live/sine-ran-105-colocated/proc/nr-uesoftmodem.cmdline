@@ -1,0 +1,1 @@
+./nr-uesoftmodem -O ../ci-scripts/conf_files/nrue.uicc.yaml -E --rfsim -r 106 --numerology 1 -C 3319680000 --uicc0.imsi 001010000000001 

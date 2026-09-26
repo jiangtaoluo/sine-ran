@@ -1,0 +1,4 @@
+===== cmdline extracts =====
+/tmp/sine-ran-105-colocated/proc/nr-softmodem.cmdline:./nr-softmodem -O ../ci-scripts/conf_files/gnb.sa.band78.106prb.rfsim.yaml -E --rfsim --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NG_AMF 192.168.71.190 --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NGU 192.168.71.190 
+/tmp/sine-ran-105-colocated/proc/nr-uesoftmodem.cmdline:./nr-uesoftmodem -O ../ci-scripts/conf_files/nrue.uicc.yaml -E --rfsim -r 106 --numerology 1 -C 3319680000 --uicc0.imsi 001010000000001 
+===== conf amf / plmn / imsi =====

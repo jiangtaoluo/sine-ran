@@ -1,0 +1,5 @@
+repo: /home/jet5g/openairinterface5g
+develop
+1143f7500e Merge remote-tracking branch 'origin/integration_2026_w37' into develop
+## develop...origin/develop [behind 116]
+ M ci-scripts/conf_files/gnb.sa.band78.106prb.rfsim.conf

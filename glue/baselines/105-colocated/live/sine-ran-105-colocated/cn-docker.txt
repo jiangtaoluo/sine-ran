@@ -1,0 +1,17 @@
+NAMES        IMAGE                                     STATUS                PORTS
+oai-upf      oaisoftwarealliance/oai-upf:v2.2.1        Up 4 days (healthy)   2152/udp, 8805/udp, 5342-5344/tcp
+oai-smf      oaisoftwarealliance/oai-smf:v2.2.1        Up 4 days (healthy)   80/tcp, 5342-5344/tcp, 8080/tcp, 9090/tcp, 8805/udp
+oai-amf      oaisoftwarealliance/oai-amf:v2.2.1        Up 4 days (healthy)   80/tcp, 5342-5344/tcp, 8080/tcp, 9090/tcp, 38412/sctp
+oai-ausf     oaisoftwarealliance/oai-ausf:v2.2.1       Up 4 days (healthy)   80/tcp, 5342-5344/tcp, 8080/tcp
+oai-udm      oaisoftwarealliance/oai-udm:v2.2.1        Up 4 days (healthy)   80/tcp, 5342-5344/tcp, 8080/tcp
+oai-udr      oaisoftwarealliance/oai-udr:v2.2.1        Up 4 days (healthy)   80/tcp, 8080/tcp
+mysql        mysql:9.6                                 Up 4 days (healthy)   3306/tcp, 33060/tcp
+oai-nrf      oaisoftwarealliance/oai-nrf:v2.2.1        Up 4 days (healthy)   80/tcp, 5342-5344/tcp, 8080/tcp
+oai-ext-dn   oaisoftwarealliance/trf-gen-cn5g:latest   Up 4 days (healthy)   
+ims          oaisoftwarealliance/ims:latest            Up 4 days (healthy)   
+===== docker nets =====
+NETWORK ID     NAME                  DRIVER    SCOPE
+2d1aa56bcf88   bridge                bridge    local
+c3f43b26035f   host                  host      local
+ab2535e843f7   none                  null      local
+e118fb599a27   oai-cn5g-public-net   bridge    local
