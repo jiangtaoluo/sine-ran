@@ -3,7 +3,7 @@
 **状态：2026-09-24 验证通过**（`oaitun_ue1` = `10.0.0.2`，`ping -I oaitun_ue1 192.168.70.135`）。  
 主机 `5gcore` / `192.168.0.105` / 用户 `jet5g`。  
 CN 组网说了算：`oai-cn5g-public-net` = `192.168.70.128/26`。不要用 yaml 默认的 `192.168.71.x`。  
-下一步（未做）：软 UE 进 `sine-user` 容器，经地面 gNB 与 sine gw / 本 CN 连接。
+103 宿主机异机 UE 已通（PDU `10.0.0.4`）：[103-host-ue](../103-host-ue/BASELINE.md)。下一步：软 UE 进 `sine-user` 容器。
 
 ## 地址（冻结）
 
@@ -16,13 +16,15 @@ UPF               192.168.70.134
 ext-dn            192.168.70.135
 gNB NG/N3         192.168.70.190/26    加在 oai-cn5g 上
 UE PDU            10.0.0.2  oaitun_ue1
-rfsim             gNB listen *:4043 ，UE 连 127.0.0.1
+rfsim             gNB listen *:4043 ；同机 UE 连 127.0.0.1，异机连 192.168.0.105
 PLMN / IMSI       001/01 ，001010000000001
 ```
 
 yaml（`gnb.sa.band78.106prb.rfsim.yaml` / `nrue.uicc.yaml`）里的 208/99、`71.132`、`71.140` **不改文件**，全部用 CLI 盖掉。
 
-## 每次启动前（宿主机）
+常驻地面 gNB（不进卫星）：[TERRESTRIAL-GNB.md](TERRESTRIAL-GNB.md) / `systemd/`。SSH 断开后应 `systemctl status oai-gnb`，不要依赖前台终端。
+
+## 每次启动前（宿主机，未装 systemd 时）
 
 ```bash
 sudo ip addr add 192.168.70.190/26 dev oai-cn5g 2>/dev/null || true

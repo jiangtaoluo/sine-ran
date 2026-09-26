@@ -17,6 +17,8 @@
 | 场景 | 状态 | 文档 |
 |---|---|---|
 | 105 同机 rfsim：UE → gNB → oai-cn5g | **2026-09-24 验证** | [`baselines/105-colocated/BASELINE.md`](baselines/105-colocated/BASELINE.md) |
+| 105 地面常驻 gNB（systemd，不进 SINE） | 安装说明 | [`baselines/105-colocated/TERRESTRIAL-GNB.md`](baselines/105-colocated/TERRESTRIAL-GNB.md) |
+| 103 宿主机软件 UE → 105 地面 gNB → CN | **2026-09-26 验证** | [`baselines/103-host-ue/BASELINE.md`](baselines/103-host-ue/BASELINE.md) |
 
 采集（101 拉 105）：
 

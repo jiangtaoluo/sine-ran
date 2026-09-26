@@ -7,10 +7,6 @@
     {
       "name": "sine",
       "path": "/home/jet/sine"
-    },
-    {
-      "name": "openairinterface5g",
-      "path": "/home/jet/openairinterface5g"
     }
   ],
   "settings": {}
