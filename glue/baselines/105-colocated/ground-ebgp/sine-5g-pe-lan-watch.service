@@ -1,0 +1,8 @@
+[Unit]
+Description=Rejoin sine-5g-pe to GS LAN if the NIC was dropped
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sine-5g-pe-lan-watch.sh

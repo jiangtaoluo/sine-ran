@@ -6,9 +6,12 @@ SINE 卫星网仿真与 OpenAirInterface 5G RAN（gNB / 软件 UE）的联调工
 101  /home/jet/sine-ran     glue + 本工作区
      /home/jet/sine         SINE 仿真
 105  /home/jet5g/openairinterface5g   OAI 唯一源码与编译（分支 jet_dev）
-     systemd oai-gnb        地面 rfsim gNB，不进卫星
+     systemd oai-gnb + oai-cn5g       5G 岛 192.168.70.128/26
+     sine-gw-gsCQ                     关口 LAN 10.51.1.0/24（与 5G 同机不同网）
 103  /home/ut/oai-ran       仅 UE 产物（无 git）
 ```
+
+三张网见 [glue/NETWORK.md](glue/NETWORK.md)。
 
 5G 核心网在 105 的 `oai-cn5g`，不在本工程里改。Cursor 在 101 打开 `sine-ran.code-workspace`（sine-ran + sine）。改 OAI 请 `ssh 105`。
 

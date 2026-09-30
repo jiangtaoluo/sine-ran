@@ -1,0 +1,12 @@
+[Unit]
+Description=Ground static routing between GS LAN and oai-cn5g (105)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/gw-5g-static.sh
+
+[Install]
+WantedBy=multi-user.target

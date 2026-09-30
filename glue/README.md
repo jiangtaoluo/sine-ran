@@ -12,6 +12,8 @@
 
 接口稳定后再把必须长期保留的改动分别合回 `sine` 或 `openairinterface5g`。
 
+组网冻结（三张 L3 岛，GW 与 5G 可同机 105）：[`NETWORK.md`](NETWORK.md)。地面 eBGP：[`baselines/105-colocated/ground-ebgp/`](baselines/105-colocated/ground-ebgp/)。
+
 ## 已验证基线
 
 | 场景 | 状态 | 文档 |

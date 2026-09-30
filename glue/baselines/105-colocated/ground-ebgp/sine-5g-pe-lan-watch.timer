@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch sine-5g-pe GS LAN attachment every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=15s
+Persistent=true
+Unit=sine-5g-pe-lan-watch.service
+
+[Install]
+WantedBy=timers.target

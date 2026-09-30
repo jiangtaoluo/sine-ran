@@ -1,0 +1,12 @@
+[Unit]
+Description=eBGP between sine-gw-gsCQ and 5G PE on 105
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sine-5g-ebgp.sh
+
+[Install]
+WantedBy=multi-user.target
