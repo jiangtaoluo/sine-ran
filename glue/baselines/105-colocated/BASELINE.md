@@ -24,6 +24,9 @@ yaml（`gnb.sa.band78.106prb.rfsim.yaml` / `nrue.uicc.yaml`）里的 208/99、`7
 
 常驻地面 gNB（不进卫星）：[TERRESTRIAL-GNB.md](TERRESTRIAL-GNB.md) / `systemd/`。SSH 断开后应 `systemctl status oai-gnb`，不要依赖前台终端。
 
+CN UE Web UI（添加订阅 / 看 5GMM）：[cn5g-web/](cn5g-web/) → `http://192.168.0.105:9999/`。  
+SMF 假死自动重启：[smf-watchdog/](smf-watchdog/)。
+
 ## 每次启动前（宿主机，未装 systemd 时）
 
 ```bash

@@ -45,6 +45,11 @@ for key, env in keys:
 
 UE_GNB=${UE_GNB:-192.168.0.105}
 UE_IMSI=${UE_IMSI:-${imsi:-001010000000001}}
+# Must match gNB carrier (lab default: 106 PRB / ~10 MHz @ μ=1 for bent-pipe rfsim).
+UE_PRB=${UE_PRB:-106}
+UE_NUMEROLOGY=${UE_NUMEROLOGY:-1}
+UE_BAND=${UE_BAND:-78}
+UE_DL_FREQ=${UE_DL_FREQ:-3319680000}
 UE_AMF=${SINE_CN_AMF:-${amf:-}}
 UE_SMF=${SINE_CN_SMF:-${smf:-}}
 UE_UPF=${SINE_CN_UPF:-${upf:-}}
@@ -59,12 +64,14 @@ if ! docker exec "$CNAME" test -x "$BUILD/nr-uesoftmodem"; then
   docker cp "$OAI/." "$CNAME:/oai-ran"
 fi
 
-if docker exec "$CNAME" pgrep -x nr-uesoftmodem >/dev/null 2>&1; then
+# Containers use --pid=host: docker exec pgrep sees EVERY host softmodem.
+# Scope the check to this container's cgroup via docker top.
+if docker top "$CNAME" -eo pid,cmd 2>/dev/null | grep -q '[n]r-uesoftmodem'; then
   echo "nr-uesoftmodem already running in $CNAME"
   exit 0
 fi
 
-echo "rfsim -> ${UE_GNB}:4043  imsi ${UE_IMSI}"
+echo "rfsim -> ${UE_GNB}:4043  imsi ${UE_IMSI}  -r ${UE_PRB} μ=${UE_NUMEROLOGY} band ${UE_BAND} -C ${UE_DL_FREQ}"
 if [ -n "$UE_AMF" ]; then
   echo "cn  AMF ${UE_AMF}  SMF ${UE_SMF:-?}  UPF ${UE_UPF:-?}  DN ${UE_DN:-?}  gNB-NG ${UE_GNB_NG:-?}"
 fi
@@ -73,7 +80,7 @@ ue_cmd=(
   -O /oai-ran/conf/nrue.uicc.yaml
   -E --rfsim
   --rfsimulator.[0].serveraddr "$UE_GNB"
-  -r 106 --numerology 1 --band 78 -C 3319680000
+  -r "${UE_PRB}" --numerology "${UE_NUMEROLOGY}" --band "${UE_BAND}" -C "${UE_DL_FREQ}"
   --uicc0.imsi "$UE_IMSI"
 )
 
@@ -82,8 +89,12 @@ if [ "$UE_BACKGROUND" = 1 ]; then
     -e LD_LIBRARY_PATH="$BUILD" \
     -e UE_GNB="$UE_GNB" \
     -e UE_IMSI="$UE_IMSI" \
+    -e UE_PRB="$UE_PRB" \
+    -e UE_NUMEROLOGY="$UE_NUMEROLOGY" \
+    -e UE_BAND="$UE_BAND" \
+    -e UE_DL_FREQ="$UE_DL_FREQ" \
     "$CNAME" \
-    sh -c 'exec "$1" -O /oai-ran/conf/nrue.uicc.yaml -E --rfsim --rfsimulator.[0].serveraddr "$UE_GNB" -r 106 --numerology 1 --band 78 -C 3319680000 --uicc0.imsi "$UE_IMSI" > /tmp/nr-ue.log 2>&1' \
+    sh -c 'exec "$1" -O /oai-ran/conf/nrue.uicc.yaml -E --rfsim --rfsimulator.[0].serveraddr "$UE_GNB" -r "$UE_PRB" --numerology "$UE_NUMEROLOGY" --band "$UE_BAND" -C "$UE_DL_FREQ" --uicc0.imsi "$UE_IMSI" > /tmp/nr-ue.log 2>&1' \
     sh "$BUILD/nr-uesoftmodem"
   echo "nr-uesoftmodem background in $CNAME; docker exec $CNAME tail -f /tmp/nr-ue.log"
 else

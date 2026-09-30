@@ -12,7 +12,7 @@
 
 接口稳定后再把必须长期保留的改动分别合回 `sine` 或 `openairinterface5g`。
 
-组网冻结（三张 L3 岛，GW 与 5G 可同机 105）：[`NETWORK.md`](NETWORK.md)。地面 eBGP：[`baselines/105-colocated/ground-ebgp/`](baselines/105-colocated/ground-ebgp/)。
+组网冻结（三张 L3 岛，GW 与 5G 可同机 105）：[`NETWORK.md`](NETWORK.md)。地面 eBGP：[`baselines/105-colocated/ground-ebgp/`](baselines/105-colocated/ground-ebgp/)。oai-cn5g UE Web UI（9999）：[`baselines/105-colocated/cn5g-web/`](baselines/105-colocated/cn5g-web/)。SMF 假死 watchdog：[`baselines/105-colocated/smf-watchdog/`](baselines/105-colocated/smf-watchdog/)。
 
 ## 已验证基线
 
@@ -20,6 +20,8 @@
 |---|---|---|
 | 105 同机 rfsim：UE → gNB → oai-cn5g | **2026-09-24 验证** | [`baselines/105-colocated/BASELINE.md`](baselines/105-colocated/BASELINE.md) |
 | 105 地面常驻 gNB（systemd，不进 SINE） | 安装说明 | [`baselines/105-colocated/TERRESTRIAL-GNB.md`](baselines/105-colocated/TERRESTRIAL-GNB.md) |
+| 105 oai-cn5g UE Web UI（:9999） | 安装说明 | [`baselines/105-colocated/cn5g-web/`](baselines/105-colocated/cn5g-web/) |
+| 105 oai-smf 假死 watchdog | 安装说明 | [`baselines/105-colocated/smf-watchdog/`](baselines/105-colocated/smf-watchdog/) |
 | 103 宿主机软件 UE → 105 地面 gNB → CN | **2026-09-26 验证** | [`baselines/103-host-ue/BASELINE.md`](baselines/103-host-ue/BASELINE.md) |
 
 采集（101 拉 105）：

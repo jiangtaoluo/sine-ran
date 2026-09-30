@@ -1,0 +1,11 @@
+[Unit]
+Description=oai-smf NRF heartbeat watchdog (oneshot check)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=jet5g
+Group=jet5g
+ExecStart=/home/jet5g/oai-smf-watchdog/smf-watchdog.sh
+Nice=10

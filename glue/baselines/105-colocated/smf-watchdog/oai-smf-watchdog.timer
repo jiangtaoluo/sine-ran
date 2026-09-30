@@ -1,0 +1,12 @@
+[Unit]
+Description=Run oai-smf watchdog every 30s
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30s
+AccuracySec=5s
+Persistent=true
+Unit=oai-smf-watchdog.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,24 @@
+[Unit]
+Description=oai-cn5g lab Web UI (UE subscribe + AMF 5GMM status)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jet5g
+Group=jet5g
+WorkingDirectory=/home/jet5g/oai-cn5g-web
+Environment=MYSQL_HOST=192.168.70.131
+Environment=MYSQL_PORT=3306
+Environment=MYSQL_USER=test
+Environment=MYSQL_PASSWORD=test
+Environment=MYSQL_DB=oai_db
+Environment=AMF_CONTAINER=oai-amf
+Environment=LISTEN_HOST=0.0.0.0
+Environment=PORT=9999
+ExecStart=/home/jet5g/oai-cn5g-web/.venv/bin/python /home/jet5g/oai-cn5g-web/app.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
