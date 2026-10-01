@@ -7,6 +7,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +29,12 @@ AMF_CONTAINER = os.environ.get("AMF_CONTAINER", "oai-amf")
 SMF_CONTAINER = os.environ.get("SMF_CONTAINER", "oai-smf")
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "9999"))
+# Hold last known 5GMM across brief AMF-table gaps (dereg → re-reg).
+MM_STICKY_SEC = float(os.environ.get("MM_STICKY_SEC", "60"))
+
+_mm_sticky_lock = threading.Lock()
+# imsi -> (mm_state, monotonic timestamp of last real observation)
+_mm_sticky: dict[str, tuple[str, float]] = {}
 
 # Lab defaults matching oai_db.sql seed / OAI softmodem Ki+OPc.
 AUTH_METHOD = "5G_AKA"
@@ -233,14 +241,19 @@ def delete_ue(imsi: str) -> None:
         except Exception:
             conn.rollback()
             raise
+    with _mm_sticky_lock:
+        _mm_sticky.pop(imsi, None)
 
 
 def parse_amf_ue_table(log_text: str) -> dict[str, dict[str, str]]:
-    """Return UEs from the latest complete AMF context dump.
+    """Return UEs from the latest *complete* AMF context dump.
 
     Each periodic dump starts with a '5GMM State' header and ends with a
     separator line. An empty dump (no UE rows) must clear prior state, so we
     keep only the last finished snapshot — not a merge across dumps.
+
+    Never adopt a trailing incomplete dump: polling mid-print would omit UEs
+    not yet printed and flash UNKNOWN.
     """
     latest: dict[str, dict[str, str]] = {}
     current: dict[str, dict[str, str]] | None = None
@@ -266,9 +279,26 @@ def parse_amf_ue_table(log_text: str) -> dict[str, dict[str, str]]:
             "plmn_amf": plmn.strip(),
             "cell_id": cell_id,
         }
-    if current is not None:
-        latest = current
     return latest
+
+
+def resolve_mm_state(imsi: str, live: dict[str, str]) -> str:
+    """Prefer live AMF row; else hold last known state briefly.
+
+    During deregistered → registered the UE often drops out of one AMF table
+    dump; showing UNKNOWN for that poll is noisy. Sticky only applies when we
+    previously observed a real 5GMM-* state for this IMSI.
+    """
+    now = time.monotonic()
+    state = (live.get("mm_state") or "").strip()
+    with _mm_sticky_lock:
+        if state:
+            _mm_sticky[imsi] = (state, now)
+            return state
+        prev = _mm_sticky.get(imsi)
+        if prev and (now - prev[1]) <= MM_STICKY_SEC:
+            return prev[0]
+    return "UNKNOWN"
 
 
 def fetch_amf_status() -> dict[str, dict[str, str]]:
@@ -358,7 +388,7 @@ def merge_ues() -> dict[str, Any]:
         ues.append(
             {
                 **s,
-                "mm_state": live.get("mm_state") or "UNKNOWN",
+                "mm_state": resolve_mm_state(s["imsi"], live),
                 "guti": live.get("guti"),
                 "cell_id": live.get("cell_id"),
                 "ran_ue_ngap_id": live.get("ran_ue_ngap_id"),

@@ -86,20 +86,50 @@
       font-size: 0.8rem;
       font-weight: 500;
     }
-    table {
+    /* Fixed column widths by max expected content; wrap scrolls if viewport is narrower. */
+    .table-wrap {
       width: 100%;
+      max-width: 100%;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table {
+      width: max-content;
+      min-width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
       font-variant-numeric: tabular-nums;
     }
+    col.c-imsi { width: 15ch; }
+    col.c-mm   { width: 28ch; }
+    col.c-ip   { width: 15ch; }
+    col.c-guti { width: 28ch; }
+    col.c-cell { width: 12ch; }
+    col.c-auth { width: 22ch; }
+    col.c-act  { width: 4.5rem; }
     th, td {
       text-align: left;
       padding: 0.55rem 0.45rem;
       border-bottom: 1px solid var(--line);
       vertical-align: middle;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     th { color: var(--muted); font-weight: 500; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    td code {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: bottom;
+    }
     .state {
       display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: bottom;
       padding: 0.12rem 0.45rem;
       border-radius: 999px;
       font-size: 0.78rem;
@@ -135,22 +165,33 @@
       <p class="err" id="formErr" hidden></p>
     </section>
     <section class="panel">
-      <table>
-        <thead>
-          <tr>
-            <th>IMSI</th>
-            <th>5GMM</th>
-            <th>UE IP</th>
-            <th>GUTI</th>
-            <th>Cell</th>
-            <th>Last auth</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody id="tbody">
-          <tr><td colspan="7" class="meta">…</td></tr>
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <colgroup>
+            <col class="c-imsi" />
+            <col class="c-mm" />
+            <col class="c-ip" />
+            <col class="c-guti" />
+            <col class="c-cell" />
+            <col class="c-auth" />
+            <col class="c-act" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>IMSI</th>
+              <th>5GMM</th>
+              <th>UE IP</th>
+              <th>GUTI</th>
+              <th>Cell</th>
+              <th>Last auth</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody">
+            <tr><td colspan="7" class="meta">…</td></tr>
+          </tbody>
+        </table>
+      </div>
       <p class="err" id="amfErr" hidden></p>
     </section>
   </main>
@@ -196,16 +237,23 @@
         tbody.innerHTML = '<tr><td colspan="7" class="meta">暂无订阅</td></tr>';
         return;
       }
-      tbody.innerHTML = ues.map(u => `
+      tbody.innerHTML = ues.map(u => {
+        const ip = displayUeIp(u);
+        const guti = u.guti || '—';
+        const cell = u.cell_id || '—';
+        const auth = u.auth_at || '—';
+        const mm = u.mm_state || '';
+        return `
         <tr>
-          <td><code>${esc(u.imsi)}</code></td>
-          <td><span class="state ${stateClass(u.mm_state)}">${esc(u.mm_state)}</span></td>
-          <td><code>${esc(displayUeIp(u))}</code></td>
-          <td><code>${esc(u.guti || '—')}</code></td>
-          <td>${esc(u.cell_id || '—')}</td>
-          <td>${esc(u.auth_at || '—')}</td>
+          <td title="${esc(u.imsi)}"><code>${esc(u.imsi)}</code></td>
+          <td title="${esc(mm)}"><span class="state ${stateClass(mm)}">${esc(mm)}</span></td>
+          <td title="${esc(ip)}"><code>${esc(ip)}</code></td>
+          <td title="${esc(guti)}"><code>${esc(guti)}</code></td>
+          <td title="${esc(cell)}">${esc(cell)}</td>
+          <td title="${esc(auth)}">${esc(auth)}</td>
           <td><button class="danger" data-imsi="${esc(u.imsi)}">删除</button></td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
     }
 
     document.getElementById('addForm').addEventListener('submit', async (e) => {

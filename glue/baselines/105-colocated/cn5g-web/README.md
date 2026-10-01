@@ -29,7 +29,7 @@ sudo systemctl enable --now oai-cn5g-web
 ## 行为
 
 - **添加 UE**：写入 `AuthenticationSubscription` + `SessionManagementSubscriptionData`（Ki/OPc 与 OAI 默认种子相同；DNN `oai` 静态 IP 自动 `10.0.0.x`）。
-- **连接状态**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。
+- **连接状态**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
 - 软 UE 须 `--uicc0.imsi <IMSI>`，密钥与库内默认一致。
 
 ## API
