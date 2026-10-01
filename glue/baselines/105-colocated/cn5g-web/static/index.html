@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>oai-cn5g UE</title>
+  <title>oai-cn5g</title>
   <style>
     :root {
       --bg: #0f1419;
@@ -17,19 +17,27 @@
       --warn: #e0b44c;
     }
     * { box-sizing: border-box; }
-    body {
+    html, body {
+      height: 100%;
       margin: 0;
+      overflow: hidden;
+    }
+    body {
       font: 14px/1.45 "IBM Plex Sans", "Segoe UI", sans-serif;
       background: radial-gradient(1200px 600px at 10% -10%, #1b2a3a, var(--bg));
       color: var(--text);
+      display: flex;
+      flex-direction: column;
       min-height: 100vh;
+      min-height: 100dvh;
     }
     header {
-      padding: 1.25rem 1.5rem 0.5rem;
+      flex: 0 0 auto;
+      padding: 1.1rem 1.5rem 0.45rem;
       display: flex;
       flex-wrap: wrap;
       gap: 0.75rem 1.5rem;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
     }
     h1 {
@@ -39,33 +47,62 @@
       font-weight: 600;
     }
     .meta { color: var(--muted); font-size: 0.85rem; }
-    main { padding: 0.75rem 1.5rem 2rem; display: grid; gap: 1rem; }
+    header .right {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    main {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 0.5rem 1.5rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      overflow: hidden;
+    }
     .panel {
       background: color-mix(in srgb, var(--panel) 92%, black);
       border: 1px solid var(--line);
       border-radius: 10px;
-      padding: 1rem 1.1rem;
+      padding: 0.85rem 1.1rem;
     }
-    form {
+    .panel.cn-panel { flex: 0 0 auto; }
+    .panel.gnb-panel {
+      flex: 0 0 auto;
+      max-height: 28%;
       display: flex;
-      flex-wrap: wrap;
-      gap: 0.6rem;
-      align-items: end;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 6.5rem;
     }
-    label { display: grid; gap: 0.25rem; color: var(--muted); font-size: 0.8rem; }
-    input {
-      background: #0c1117;
-      border: 1px solid var(--line);
-      color: var(--text);
-      border-radius: 6px;
-      padding: 0.45rem 0.6rem;
-      min-width: 16rem;
-      font: inherit;
+    .panel.table-panel {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding-bottom: 0.75rem;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.45rem;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
     }
     button {
       border: 0;
       border-radius: 6px;
-      padding: 0.5rem 0.9rem;
+      padding: 0.45rem 0.85rem;
       font: inherit;
       cursor: pointer;
       background: var(--accent);
@@ -78,45 +115,84 @@
       border: 1px solid var(--line);
       font-weight: 500;
     }
-    button.danger {
-      background: transparent;
-      color: var(--bad);
-      border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
-      padding: 0.25rem 0.55rem;
-      font-size: 0.8rem;
-      font-weight: 500;
+    .cn-grid {
+      display: grid;
+      gap: 0.35rem 1.25rem;
+      grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+      font-size: 0.86rem;
+      line-height: 1.5;
     }
-    /* Fixed column widths by max expected content; wrap scrolls if viewport is narrower. */
+    .cn-grid strong {
+      color: var(--muted);
+      font-weight: 500;
+      margin-right: 0.35rem;
+    }
     .table-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
       width: 100%;
-      max-width: 100%;
       overflow: auto;
       -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #0c1117;
     }
+    .table-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+    .table-wrap::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--muted) 45%, transparent);
+      border-radius: 999px;
+    }
+    .table-wrap::-webkit-scrollbar-corner { background: transparent; }
     table {
       width: max-content;
       min-width: 100%;
       table-layout: fixed;
-      border-collapse: collapse;
+      border-collapse: separate;
+      border-spacing: 0;
       font-variant-numeric: tabular-nums;
     }
+    col.c-name { width: 9ch; }
     col.c-imsi { width: 15ch; }
-    col.c-mm   { width: 28ch; }
-    col.c-ip   { width: 15ch; }
-    col.c-guti { width: 28ch; }
-    col.c-cell { width: 12ch; }
-    col.c-auth { width: 22ch; }
-    col.c-act  { width: 4.5rem; }
+    col.c-ll   { width: 22ch; }
+    col.c-mm   { width: 22ch; }
+    col.c-ip   { width: 13ch; }
+    col.c-gw   { width: 7ch; }
+    col.c-gnb  { width: 14ch; }
+    col.c-ran  { width: 22ch; }
+    col.c-chan { width: 14ch; }
+    col.c-dnn  { width: 6ch; }
+    col.c-sst  { width: 5ch; }
+    col.c-amf  { width: 15ch; }
+    col.c-guti { width: 22ch; }
+    col.c-cell { width: 10ch; }
+    col.c-auth { width: 18ch; }
+    col.g-name { width: 12ch; }
+    col.g-gw   { width: 8ch; }
+    col.g-rf   { width: 18ch; }
+    col.g-ng   { width: 16ch; }
+    col.g-ran  { width: 28ch; }
+    col.g-chan { width: 16ch; }
     th, td {
       text-align: left;
-      padding: 0.55rem 0.45rem;
+      padding: 0.5rem 0.45rem;
       border-bottom: 1px solid var(--line);
       vertical-align: middle;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    th { color: var(--muted); font-weight: 500; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    th {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: #121820;
+      box-shadow: 0 1px 0 var(--line);
+    }
     td code {
       display: inline-block;
       max-width: 100%;
@@ -139,67 +215,261 @@
     .state.reg { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
     .state.dereg { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
     .state.unk { color: var(--muted); border-color: var(--line); }
-    .err { color: var(--bad); margin: 0.4rem 0 0; font-size: 0.85rem; }
-    .hint { color: var(--muted); margin: 0.5rem 0 0; font-size: 0.82rem; }
+    .err { color: var(--bad); margin: 0.35rem 0 0; font-size: 0.85rem; }
     code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.9em; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>oai-cn5g UE</h1>
-      <div class="meta">订阅写 MySQL · 连接态来自 AMF 日志 · :9999</div>
+      <h1>oai-cn5g</h1>
+      <div class="meta">核心网 · gNB · UE · 期望配置对照 · :9999</div>
     </div>
-    <div class="meta" id="statusLine">loading…</div>
+    <div class="right">
+      <div class="meta" id="statusLine">loading…</div>
+      <button type="button" class="ghost" id="refreshBtn">刷新</button>
+    </div>
   </header>
   <main>
-    <section class="panel">
-      <form id="addForm">
-        <label>IMSI（可空，自动分配下一个）
-          <input id="imsi" name="imsi" placeholder="001010000000005" maxlength="15" pattern="\d{15}" />
-        </label>
-        <button type="submit">添加 UE</button>
-        <button type="button" class="ghost" id="refreshBtn">刷新</button>
-      </form>
-      <p class="hint">Ki/OPc 与 OAI 默认种子相同。软 UE 用 <code>--uicc0.imsi &lt;IMSI&gt;</code>。UE IP 取自 SMF 实际分配的 PDU 地址（与 <code>oaitun</code> 一致）；未注册为 <code>unspecified</code>。</p>
-      <p class="err" id="formErr" hidden></p>
+    <section class="panel cn-panel" aria-label="Core network">
+      <div class="section-head"><h2>Core (CN)</h2></div>
+      <div class="cn-grid" id="cnGrid">loading…</div>
     </section>
-    <section class="panel">
+
+    <section class="panel gnb-panel" aria-label="gNB list">
+      <div class="section-head">
+        <h2>gNB</h2>
+        <span class="meta" id="gnbCount"></span>
+      </div>
       <div class="table-wrap">
         <table>
           <colgroup>
-            <col class="c-imsi" />
-            <col class="c-mm" />
-            <col class="c-ip" />
-            <col class="c-guti" />
-            <col class="c-cell" />
-            <col class="c-auth" />
-            <col class="c-act" />
+            <col class="g-name" />
+            <col class="g-gw" />
+            <col class="g-rf" />
+            <col class="g-ng" />
+            <col class="g-ran" />
+            <col class="g-chan" />
           </colgroup>
           <thead>
             <tr>
-              <th>IMSI</th>
-              <th>5GMM</th>
-              <th>UE IP</th>
-              <th>GUTI</th>
-              <th>Cell</th>
-              <th>Last auth</th>
-              <th></th>
+              <th>Name</th>
+              <th>GW</th>
+              <th>rfsim</th>
+              <th>NG</th>
+              <th>RAN</th>
+              <th>Channel</th>
             </tr>
           </thead>
-          <tbody id="tbody">
-            <tr><td colspan="7" class="meta">…</td></tr>
+          <tbody id="gnbBody">
+            <tr><td colspan="6" class="meta">…</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="err" id="amfErr" hidden></p>
+    </section>
+
+    <section class="panel table-panel" aria-label="UE list">
+      <div class="section-head">
+        <h2>UE</h2>
+        <span class="meta" id="ueCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <colgroup>
+            <col class="c-name" />
+            <col class="c-imsi" />
+            <col class="c-ll" />
+            <col class="c-mm" />
+            <col class="c-ip" />
+            <col class="c-gw" />
+            <col class="c-gnb" />
+            <col class="c-ran" />
+            <col class="c-chan" />
+            <col class="c-dnn" />
+            <col class="c-sst" />
+            <col class="c-amf" />
+            <col class="c-guti" />
+            <col class="c-cell" />
+            <col class="c-auth" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>IMSI</th>
+              <th>Lon / Lat</th>
+              <th>5GMM</th>
+              <th>UE IP</th>
+              <th>GW</th>
+              <th>gNB</th>
+              <th>RAN</th>
+              <th>Channel</th>
+              <th>DNN</th>
+              <th>SST</th>
+              <th>AMF</th>
+              <th>GUTI</th>
+              <th>Cell</th>
+              <th>Last auth</th>
+            </tr>
+          </thead>
+          <tbody id="tbody">
+            <tr><td colspan="15" class="meta">…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="err" id="amfErr" hidden style="flex:0 0 auto"></p>
+      <p class="err" id="pageErr" hidden style="flex:0 0 auto"></p>
     </section>
   </main>
   <script>
     const tbody = document.getElementById('tbody');
+    const gnbBody = document.getElementById('gnbBody');
+    const cnGrid = document.getElementById('cnGrid');
     const statusLine = document.getElementById('statusLine');
-    const formErr = document.getElementById('formErr');
+    const gnbCount = document.getElementById('gnbCount');
+    const ueCount = document.getElementById('ueCount');
     const amfErr = document.getElementById('amfErr');
+    const pageErr = document.getElementById('pageErr');
+    const COLS = 15;
+
+    const LAB = {
+      ue_gw: 'gsCQ',
+      ue_gnb: '10.51.1.254',
+      band: 78,
+      dl_freq_mhz: 3319.68,
+      prb: 24,
+      numerology: 1,
+      channel_model: 'AWGN',
+      ploss_db: 20,
+      dnn: 'oai',
+      nssai_sst: 1,
+      amf: '192.168.70.132',
+      smf: '192.168.70.133',
+      upf: '192.168.70.134',
+      dn: '192.168.70.135',
+      gnb_ng: '192.168.70.190',
+      mcc: '001',
+      mnc: '01',
+      gnbs: [],
+      inventory: {},
+    };
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function dash(v) {
+      return (v === undefined || v === null || v === '') ? '—' : String(v);
+    }
+
+    function applyLabSnapshot(lab) {
+      const ident = (lab && lab.identity) || {};
+      const ran = (lab && lab.ran) || {};
+      const cn = (lab && lab.cn) || {};
+      if (ident.ue_gw) LAB.ue_gw = ident.ue_gw;
+      if (ident.ue_gnb) LAB.ue_gnb = ident.ue_gnb;
+      if (ran.band != null) LAB.band = ran.band;
+      if (ran.dl_freq_mhz != null) LAB.dl_freq_mhz = ran.dl_freq_mhz;
+      if (ran.prb != null) LAB.prb = ran.prb;
+      if (ran.numerology != null) LAB.numerology = ran.numerology;
+      if (ran.channel_model) LAB.channel_model = ran.channel_model;
+      if (ran.ploss_db != null) LAB.ploss_db = ran.ploss_db;
+      if (cn.dnn) LAB.dnn = cn.dnn;
+      if (cn.nssai_sst != null) LAB.nssai_sst = cn.nssai_sst;
+      if (cn.amf) LAB.amf = cn.amf;
+      if (cn.smf) LAB.smf = cn.smf;
+      if (cn.upf) LAB.upf = cn.upf;
+      if (cn.dn) LAB.dn = cn.dn;
+      if (cn.gnb_ng) LAB.gnb_ng = cn.gnb_ng;
+      if (cn.mcc) LAB.mcc = cn.mcc;
+      if (cn.mnc) LAB.mnc = cn.mnc;
+      LAB.gnbs = Array.isArray(lab && lab.gnbs) ? lab.gnbs.filter(g => g && typeof g === 'object') : [];
+    }
+
+    function ranParts(o) {
+      const parts = [];
+      if (o.band != null && o.band !== '') parts.push('n' + o.band);
+      if (o.dl_freq_mhz != null && o.dl_freq_mhz !== '') parts.push(o.dl_freq_mhz + ' MHz');
+      if (o.prb != null && o.prb !== '') parts.push(o.prb + ' PRB');
+      if (o.numerology != null && o.numerology !== '') parts.push('μ' + o.numerology);
+      return parts.length ? parts.join(' · ') : '—';
+    }
+    function channelParts(o) {
+      const parts = [];
+      if (o.channel_model) parts.push(o.channel_model);
+      if (o.ploss_db != null && o.ploss_db !== '') parts.push('ploss ' + o.ploss_db + ' dB');
+      return parts.length ? parts.join(' · ') : '—';
+    }
+
+    function defaultGnbs() {
+      return [{
+        name: 'gnb-rfsim',
+        ue_gw: LAB.ue_gw,
+        rfsim: LAB.ue_gnb,
+        rfsim_port: 4043,
+        gnb_ng: LAB.gnb_ng,
+        band: LAB.band,
+        dl_freq_mhz: LAB.dl_freq_mhz,
+        prb: LAB.prb,
+        numerology: LAB.numerology,
+        channel_model: LAB.channel_model,
+        ploss_db: LAB.ploss_db,
+      }];
+    }
+
+    function renderCn() {
+      const plmn = (LAB.mcc || '') + (LAB.mnc || '');
+      cnGrid.innerHTML =
+        '<div><strong>PLMN</strong><code>' + esc(plmn || '—') + '</code></div>' +
+        '<div><strong>AMF</strong><code>' + esc(LAB.amf || '—') + '</code></div>' +
+        '<div><strong>SMF</strong><code>' + esc(LAB.smf || '—') + '</code></div>' +
+        '<div><strong>UPF</strong><code>' + esc(LAB.upf || '—') + '</code></div>' +
+        '<div><strong>DN</strong><code>' + esc(LAB.dn || '—') + '</code></div>' +
+        '<div><strong>DNN / SST</strong><code>' + esc(LAB.dnn || '—') + '</code> / ' + esc(LAB.nssai_sst != null ? LAB.nssai_sst : '—') + '</div>';
+    }
+
+    function renderGnbs() {
+      const gnbs = LAB.gnbs.length ? LAB.gnbs : defaultGnbs();
+      gnbCount.textContent = gnbs.length + ' gNB';
+      gnbBody.innerHTML = gnbs.map(g => {
+        const name = dash(g.name);
+        const gw = dash(g.ue_gw);
+        const port = g.rfsim_port != null ? g.rfsim_port : 4043;
+        const rf = g.rfsim ? (g.rfsim + ':' + port) : '—';
+        const ng = dash(g.gnb_ng);
+        const ran = ranParts(g);
+        const chan = channelParts(g);
+        return '<tr>' +
+          '<td title="' + esc(name) + '">' + esc(name) + '</td>' +
+          '<td title="' + esc(gw) + '">' + esc(gw) + '</td>' +
+          '<td title="' + esc(rf) + '"><code>' + esc(rf) + '</code></td>' +
+          '<td title="' + esc(ng) + '"><code>' + esc(ng) + '</code></td>' +
+          '<td title="' + esc(ran) + '">' + esc(ran) + '</td>' +
+          '<td title="' + esc(chan) + '">' + esc(chan) + '</td>' +
+          '</tr>';
+      }).join('');
+    }
+
+    function enrichLocal(u) {
+      const inv = LAB.inventory[u.imsi] || {};
+      return {
+        ...u,
+        name: u.name || inv.name || null,
+        ue_gw: u.ue_gw || inv.ue_gw || LAB.ue_gw,
+        ue_gnb: u.ue_gnb || inv.ue_gnb || LAB.ue_gnb,
+        band: u.band != null ? u.band : LAB.band,
+        dl_freq_mhz: u.dl_freq_mhz != null ? u.dl_freq_mhz : LAB.dl_freq_mhz,
+        prb: u.prb != null ? u.prb : LAB.prb,
+        numerology: u.numerology != null ? u.numerology : LAB.numerology,
+        channel_model: u.channel_model || LAB.channel_model,
+        ploss_db: u.ploss_db != null ? u.ploss_db : LAB.ploss_db,
+        dnn: u.dnn || LAB.dnn,
+        nssai_sst: u.nssai_sst != null ? u.nssai_sst : LAB.nssai_sst,
+        amf: u.amf || LAB.amf,
+        lon: u.lon != null ? u.lon : inv.lon,
+        lat: u.lat != null ? u.lat : inv.lat,
+        alt_m: u.alt_m != null ? u.alt_m : inv.alt_m,
+        has_trajectory: u.has_trajectory != null ? u.has_trajectory : !!inv.has_trajectory,
+      };
+    }
 
     function stateClass(s) {
       if (!s || s === 'UNKNOWN') return 'unk';
@@ -208,95 +478,107 @@
       return 'unk';
     }
 
-    /** PDU IP from SMF when registered; else unspecified (not UDR static seed). */
     function displayUeIp(u) {
       const mm = u.mm_state || '';
-      const registered =
-        mm.includes('REGISTERED') && !mm.includes('DEREGISTERED');
+      const registered = mm.includes('REGISTERED') && !mm.includes('DEREGISTERED');
       if (!registered) return 'unspecified';
       return u.pdu_ip || 'unspecified';
     }
 
-    function esc(s) {
-      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function locationText(u) {
+      if (u.lon == null || u.lat == null || u.lon === '' || u.lat === '') return '—';
+      const lon = Number(u.lon);
+      const lat = Number(u.lat);
+      if (Number.isNaN(lon) || Number.isNaN(lat)) return '—';
+      return lon.toFixed(6) + ', ' + lat.toFixed(6);
+    }
+
+    function locationTitle(u) {
+      const ll = locationText(u);
+      if (ll === '—') return '';
+      const parts = ['lon=' + u.lon, 'lat=' + u.lat];
+      if (u.alt_m != null && u.alt_m !== '') parts.push('alt=' + u.alt_m + ' m');
+      if (u.has_trajectory) parts.push('catalog start (has trajectory)');
+      else parts.push('catalog position');
+      return parts.join(' · ');
+    }
+
+    async function loadLab() {
+      try {
+        const r = await fetch('/api/lab', { cache: 'no-store' });
+        const data = await r.json();
+        if (r.ok) applyLabSnapshot(data);
+      } catch (_) { /* keep defaults */ }
+      renderCn();
+      renderGnbs();
     }
 
     async function loadUes() {
       const r = await fetch('/api/ues', { cache: 'no-store' });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || r.statusText);
-      const ues = data.ues || [];
-      statusLine.textContent = `${ues.length} UE · ${new Date().toLocaleTimeString()}`;
+      const ues = (data.ues || []).map(enrichLocal);
+      const nGnb = (LAB.gnbs.length ? LAB.gnbs : defaultGnbs()).length;
+      statusLine.textContent = nGnb + ' gNB · ' + ues.length + ' UE · ' + new Date().toLocaleTimeString();
+      ueCount.textContent = ues.length + ' UE';
       if (data.amf_error) {
         amfErr.hidden = false;
         amfErr.textContent = 'AMF: ' + data.amf_error;
       } else {
         amfErr.hidden = true;
       }
+      pageErr.hidden = true;
       if (!ues.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="meta">暂无订阅</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="' + COLS + '" class="meta">暂无订阅</td></tr>';
         return;
       }
       tbody.innerHTML = ues.map(u => {
+        const name = dash(u.name);
+        const loc = locationText(u);
+        const locTitle = locationTitle(u);
         const ip = displayUeIp(u);
-        const guti = u.guti || '—';
-        const cell = u.cell_id || '—';
-        const auth = u.auth_at || '—';
+        const gw = dash(u.ue_gw);
+        const gnb = dash(u.ue_gnb);
+        const ran = ranParts(u);
+        const chan = channelParts(u);
+        const dnn = dash(u.dnn);
+        const sst = dash(u.nssai_sst);
+        const amf = dash(u.amf);
+        const guti = dash(u.guti);
+        const cell = dash(u.cell_id);
+        const auth = dash(u.auth_at);
         const mm = u.mm_state || '';
-        return `
-        <tr>
-          <td title="${esc(u.imsi)}"><code>${esc(u.imsi)}</code></td>
-          <td title="${esc(mm)}"><span class="state ${stateClass(mm)}">${esc(mm)}</span></td>
-          <td title="${esc(ip)}"><code>${esc(ip)}</code></td>
-          <td title="${esc(guti)}"><code>${esc(guti)}</code></td>
-          <td title="${esc(cell)}">${esc(cell)}</td>
-          <td title="${esc(auth)}">${esc(auth)}</td>
-          <td><button class="danger" data-imsi="${esc(u.imsi)}">删除</button></td>
-        </tr>`;
+        return '<tr>' +
+          '<td title="' + esc(name) + '">' + esc(name) + '</td>' +
+          '<td title="' + esc(u.imsi) + '"><code>' + esc(u.imsi) + '</code></td>' +
+          '<td title="' + esc(locTitle) + '"><code>' + esc(loc) + '</code></td>' +
+          '<td title="' + esc(mm) + '"><span class="state ' + stateClass(mm) + '">' + esc(mm) + '</span></td>' +
+          '<td title="' + esc(ip) + '"><code>' + esc(ip) + '</code></td>' +
+          '<td title="' + esc(gw) + '">' + esc(gw) + '</td>' +
+          '<td title="' + esc(gnb) + '"><code>' + esc(gnb) + '</code></td>' +
+          '<td title="' + esc(ran) + '">' + esc(ran) + '</td>' +
+          '<td title="' + esc(chan) + '">' + esc(chan) + '</td>' +
+          '<td title="' + esc(dnn) + '"><code>' + esc(dnn) + '</code></td>' +
+          '<td title="' + esc(sst) + '">' + esc(sst) + '</td>' +
+          '<td title="' + esc(amf) + '"><code>' + esc(amf) + '</code></td>' +
+          '<td title="' + esc(guti) + '"><code>' + esc(guti) + '</code></td>' +
+          '<td title="' + esc(cell) + '">' + esc(cell) + '</td>' +
+          '<td title="' + esc(auth) + '">' + esc(auth) + '</td>' +
+          '</tr>';
       }).join('');
     }
 
-    document.getElementById('addForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      formErr.hidden = true;
-      const imsi = document.getElementById('imsi').value.trim();
-      const body = imsi ? { imsi } : {};
-      try {
-        const r = await fetch('/api/ues', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error || r.statusText);
-        document.getElementById('imsi').value = '';
-        await loadUes();
-      } catch (err) {
-        formErr.hidden = false;
-        formErr.textContent = String(err.message || err);
-      }
-    });
+    function refreshAll() {
+      return Promise.all([loadLab(), loadUes()]);
+    }
 
-    tbody.addEventListener('click', async (e) => {
-      const btn = e.target.closest('button[data-imsi]');
-      if (!btn) return;
-      const imsi = btn.getAttribute('data-imsi');
-      if (!confirm('删除订阅 ' + imsi + ' ?')) return;
-      const r = await fetch('/api/ues/' + encodeURIComponent(imsi), { method: 'DELETE' });
-      const data = await r.json();
-      if (!r.ok) {
-        formErr.hidden = false;
-        formErr.textContent = data.error || r.statusText;
-        return;
-      }
-      await loadUes();
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      refreshAll().catch(console.error);
     });
-
-    document.getElementById('refreshBtn').addEventListener('click', () => loadUes().catch(console.error));
-    loadUes().catch(err => {
+    refreshAll().catch(err => {
       statusLine.textContent = 'error';
-      formErr.hidden = false;
-      formErr.textContent = String(err.message || err);
+      pageErr.hidden = false;
+      pageErr.textContent = String(err.message || err);
     });
     setInterval(() => loadUes().catch(() => {}), 5000);
   </script>

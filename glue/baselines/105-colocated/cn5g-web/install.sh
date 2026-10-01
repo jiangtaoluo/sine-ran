@@ -11,9 +11,13 @@ UNIT_DST=/etc/systemd/system/oai-cn5g-web.service
 echo "Install $SRC -> $DEST"
 mkdir -p "$DEST/static"
 cp -f "$SRC/app.py" "$SRC/requirements.txt" "$SRC/README.md" "$SRC/start.sh" "$DEST/"
+cp -f "$SRC/lab.json" "$DEST/" 2>/dev/null || true
 cp -f "$SRC/oai-cn5g-web.service" "$DEST/"
 cp -f "$SRC/static/index.html" "$DEST/static/"
-chmod +x "$DEST/start.sh" "$DEST/install.sh" 2>/dev/null || chmod +x "$DEST/start.sh"
+chmod +x "$DEST/start.sh"
+# keep a copy of install.sh for on-box re-runs
+cp -f "$SRC/install.sh" "$DEST/" 2>/dev/null || true
+chmod +x "$DEST/install.sh" 2>/dev/null || true
 
 if [[ ! -d "$DEST/.venv" ]]; then
   python3 -m venv "$DEST/.venv"
@@ -24,13 +28,12 @@ fi
 if sudo -n true 2>/dev/null; then
   sudo cp -f "$UNIT_SRC" "$UNIT_DST"
   sudo systemctl daemon-reload
-  sudo systemctl enable --now oai-cn5g-web.service
+  sudo systemctl enable oai-cn5g-web.service
+  sudo systemctl restart oai-cn5g-web.service
   sudo systemctl --no-pager --full status oai-cn5g-web.service || true
 else
-  echo "No passwordless sudo: skip system unit."
-  echo "  Later (with sudo): sudo cp $DEST/oai-cn5g-web.service $UNIT_DST && sudo systemctl daemon-reload && sudo systemctl enable --now oai-cn5g-web"
-  echo "Starting via start.sh for now..."
-  "$DEST/start.sh"
+  echo "No passwordless sudo: skip system unit; restart via start.sh"
+  "$DEST/start.sh" restart
 fi
 
 echo

@@ -10,8 +10,8 @@ mkdir -p /home/ut/ran-logs
 sudo env LD_LIBRARY_PATH="$BUILD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   "$BUILD/nr-uesoftmodem" \
   -O /home/ut/oai-ran/conf/nrue.uicc.yaml \
-  -E --rfsim \
+  --rfsim \
   --rfsimulator.[0].serveraddr 192.168.0.105 \
-  -r 106 --numerology 1 --band 78 -C 3319680000 \
+  -r 24 --numerology 1 --band 78 -C 3319680000 \
   --uicc0.imsi 001010000000001 \
   2>&1 | tee -a /home/ut/ran-logs/ue.log

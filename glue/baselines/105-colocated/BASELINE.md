@@ -20,7 +20,7 @@ rfsim             gNB listen *:4043 ；同机 UE 连 127.0.0.1，异机连 192.1
 PLMN / IMSI       001/01 ，001010000000001
 ```
 
-yaml（`gnb.sa.band78.106prb.rfsim.yaml` / `nrue.uicc.yaml`）里的 208/99、`71.132`、`71.140` **不改文件**，全部用 CLI 盖掉。
+yaml（`gnb.sa.band78.24prb.rfsim.yaml` / `nrue.uicc.yaml`）里的 208/99、`71.132`、`71.140` **不改文件**，全部用 CLI 盖掉。实验室默认 24 PRB（多 UE）；SSB 仍 3319.68 MHz。
 
 常驻地面 gNB（不进卫星）：[TERRESTRIAL-GNB.md](TERRESTRIAL-GNB.md) / `systemd/`。SSH 断开后应 `systemctl status oai-gnb`，不要依赖前台终端。
 
@@ -44,8 +44,8 @@ cd ~/openairinterface5g/build
 
 ```bash
 sudo ./nr-softmodem \
-  -O ../ci-scripts/conf_files/gnb.sa.band78.106prb.rfsim.yaml \
-  -E --rfsim \
+  -O ../ci-scripts/conf_files/gnb.sa.band78.24prb.rfsim.yaml \
+  --rfsim \
   --rfsimulator.[0].serveraddr server \
   --gNBs.[0].plmn_list.[0].mcc 001 \
   --gNBs.[0].plmn_list.[0].mnc 01 \
@@ -63,9 +63,9 @@ sudo ./nr-softmodem \
 ```bash
 sudo ./nr-uesoftmodem \
   -O ../ci-scripts/conf_files/nrue.uicc.yaml \
-  -E --rfsim \
+  --rfsim \
   --rfsimulator.[0].serveraddr 127.0.0.1 \
-  -r 106 --numerology 1 --band 78 -C 3319680000 \
+  -r 24 --numerology 1 --band 78 -C 3319680000 \
   --uicc0.imsi 001010000000001 \
   2>&1 | tee ~/ran-logs/ue.log
 ```
@@ -80,6 +80,7 @@ sudo ./nr-uesoftmodem \
 - 只写 `GNB_IPV4_ADDRESS_FOR_NG_AMF`、不写 `amf_ip_address`（前者是 gNB 自己，AMF 是 `.132`）
 - 先 UE 后 gNB，或两个都 `serveraddr server`
 - `gnb.sa.band78.fr1.106PRB.usrpb210.conf`
+- **24 PRB 时不要加 `-E`（threequarter）**：会落到 11.52 Msps，OAI PRACH `AssertFatal`
 
 ## 历史采集
 

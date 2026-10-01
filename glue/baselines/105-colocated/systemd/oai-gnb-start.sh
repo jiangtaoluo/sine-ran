@@ -1,9 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd /home/jet5g/openairinterface5g/build
+# No -E (threequarter): 24 PRB @ μ=1 needs 7.68 Msps; -E yields 11.52 and OAI PRACH AssertFatals.
 exec ./nr-softmodem \
-  -O /home/jet5g/openairinterface5g/ci-scripts/conf_files/gnb.sa.band78.106prb.rfsim.yaml \
-  -E --rfsim \
+  -O /home/jet5g/openairinterface5g/ci-scripts/conf_files/gnb.sa.band78.24prb.rfsim.yaml \
+  --rfsim \
   --rfsimulator.[0].serveraddr server \
   --gNBs.[0].plmn_list.[0].mcc 001 \
   --gNBs.[0].plmn_list.[0].mnc 01 \

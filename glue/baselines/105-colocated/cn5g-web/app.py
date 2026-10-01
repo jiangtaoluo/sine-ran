@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""oai-cn5g lab Web UI: add UE subscriptions and show AMF 5GMM state."""
+"""oai-cn5g lab Web UI: show CN / gNB / UE status (AMF 5GMM); API still supports subscribe."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import pymysql
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
+LAB_PATH = Path(os.environ.get("LAB_JSON", str(ROOT / "lab.json")))
 
 MYSQL_HOST = os.environ.get("MYSQL_HOST", "192.168.70.131")
 MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
@@ -50,6 +51,253 @@ ENC_OPC_KEY = "C42449363BBAD02B66D16BC975D77CC1"
 SERVING_PLMN = "00101"
 SINGLE_NSSAI = '{"sst": 1, "sd": "FFFFFF"}'
 
+# Fallback when lab.json is missing. Inventory mirrors sine ut/catalog.json 5G rows.
+_DEFAULT_LAB: dict[str, Any] = {
+    "identity": {
+        "terminal_type": "5G",
+        "ue_gw": "gsCQ",
+        "ue_gnb": "10.51.1.254",
+    },
+    "ran": {
+        "band": 78,
+        "dl_freq_mhz": 3319.68,
+        "prb": 24,
+        "numerology": 1,
+        "channel_model": "AWGN",
+        "ploss_db": 20,
+        "note": "Mirrors ut/catalog.json common.ran; must match oai-gnb carrier",
+    },
+    "cn": {
+        "dnn": "oai",
+        "nssai_sst": 1,
+        "amf": "192.168.70.132",
+        "smf": "192.168.70.133",
+        "upf": "192.168.70.134",
+        "dn": "192.168.70.135",
+        "gnb_ng": "192.168.70.190",
+        "mcc": "001",
+        "mnc": "01",
+    },
+    "inventory": {
+            "001010000000001": {
+                    "name": "5gG214",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 102.7183,
+                    "lat": 25.0389,
+                    "alt_m": 1897.0,
+                    "has_trajectory": True
+            },
+            "001010000000101": {
+                    "name": "5gCQ01",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.484296,
+                    "lat": 29.608574,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000102": {
+                    "name": "5gCQ02",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.50687,
+                    "lat": 29.612038,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000103": {
+                    "name": "5gCQ03",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.53137,
+                    "lat": 29.595695,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000104": {
+                    "name": "5gCQ04",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.538152,
+                    "lat": 29.561805,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000105": {
+                    "name": "5gCQ05",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.513614,
+                    "lat": 29.525348,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000106": {
+                    "name": "5gCQ06",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.475704,
+                    "lat": 29.573426,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000107": {
+                    "name": "5gCQ07",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.45313,
+                    "lat": 29.569962,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000108": {
+                    "name": "5gCQ08",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.42863,
+                    "lat": 29.586305,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000109": {
+                    "name": "5gCQ09",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.421848,
+                    "lat": 29.620195,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            },
+            "001010000000110": {
+                    "name": "5gCQ10",
+                    "ue_gw": "gsCQ",
+                    "ue_gnb": "10.51.1.254",
+                    "lon": 106.446386,
+                    "lat": 29.656652,
+                    "alt_m": 10.05,
+                    "has_trajectory": False
+            }
+    },
+}
+
+
+def load_lab() -> dict[str, Any]:
+    """Identity / RAN / CN / gnbs lab defaults + IMSI→name inventory."""
+    out = {
+        "identity": dict(_DEFAULT_LAB["identity"]),
+        "ran": dict(_DEFAULT_LAB["ran"]),
+        "cn": dict(_DEFAULT_LAB["cn"]),
+        "inventory": dict(_DEFAULT_LAB["inventory"]),
+        "gnbs": [],
+    }
+    try:
+        raw = json.loads(LAB_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        out["gnbs"] = synthesize_gnbs(out)
+        return out
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"lab.json load failed: {exc}", flush=True)
+        out["gnbs"] = synthesize_gnbs(out)
+        return out
+    for key in ("identity", "ran", "cn"):
+        if isinstance(raw.get(key), dict):
+            out[key].update(raw[key])
+    inv = raw.get("inventory")
+    if isinstance(inv, dict):
+        merged = dict(out["inventory"])
+        for k, v in inv.items():
+            if isinstance(v, dict):
+                merged[str(k)] = {**(merged.get(str(k)) or {}), **v}
+        out["inventory"] = merged
+    gnbs = raw.get("gnbs")
+    if isinstance(gnbs, list) and gnbs:
+        out["gnbs"] = [g for g in gnbs if isinstance(g, dict)]
+    else:
+        out["gnbs"] = synthesize_gnbs(out)
+    return out
+
+
+def synthesize_gnbs(lab: dict[str, Any]) -> list[dict[str, Any]]:
+    """One gNB row from identity + ran + cn when lab.json has no gnbs[]."""
+    ident = lab.get("identity") or {}
+    ran = lab.get("ran") or {}
+    cn = lab.get("cn") or {}
+    return [
+        {
+            "name": "gnb-rfsim",
+            "ue_gw": ident.get("ue_gw") or "gsCQ",
+            "rfsim": ident.get("ue_gnb") or "10.51.1.254",
+            "rfsim_port": 4043,
+            "gnb_ng": cn.get("gnb_ng") or "192.168.70.190",
+            "band": ran.get("band", 78),
+            "dl_freq_mhz": ran.get("dl_freq_mhz", 3319.68),
+            "prb": ran.get("prb", 24),
+            "numerology": ran.get("numerology", 1),
+            "channel_model": ran.get("channel_model") or "AWGN",
+            "ploss_db": ran.get("ploss_db", 20),
+        }
+    ]
+
+
+def enrich_ue_row(imsi: str, base: dict[str, Any], lab: dict[str, Any]) -> dict[str, Any]:
+    """Always fill Name / GW / gNB / RAN / Channel / AMF / lat-lon (lab + inventory)."""
+    row = (lab.get("inventory") or {}).get(imsi) or {}
+    ident = lab.get("identity") or _DEFAULT_LAB["identity"]
+    ran = lab.get("ran") or _DEFAULT_LAB["ran"]
+    cn = lab.get("cn") or _DEFAULT_LAB["cn"]
+    dnn = base.get("dnn") or cn.get("dnn") or "oai"
+    nssai_sst = base.get("nssai_sst")
+    if nssai_sst is None:
+        nssai_sst = cn.get("nssai_sst")
+    lon = row.get("lon")
+    lat = row.get("lat")
+    alt_m = row.get("alt_m")
+    return {
+        **base,
+        "name": row.get("name") or base.get("name"),
+        "terminal_type": ident.get("terminal_type") or "5G",
+        "ue_gw": row.get("ue_gw") or ident.get("ue_gw") or "gsCQ",
+        "ue_gnb": row.get("ue_gnb") or ident.get("ue_gnb") or "10.51.1.254",
+        "band": ran.get("band", 78),
+        "dl_freq_mhz": ran.get("dl_freq_mhz", 3319.68),
+        "prb": ran.get("prb", 24),
+        "numerology": ran.get("numerology", 1),
+        "channel_model": ran.get("channel_model") or "AWGN",
+        "ploss_db": ran.get("ploss_db", 20),
+        "amf": cn.get("amf") or "192.168.70.132",
+        "dnn": dnn,
+        "nssai_sst": nssai_sst if nssai_sst is not None else 1,
+        "lon": lon,
+        "lat": lat,
+        "alt_m": alt_m,
+        "has_trajectory": bool(row.get("has_trajectory")),
+    }
+
+
+def parse_nssai_sst(snssai: str | None) -> int | None:
+    if not snssai:
+        return None
+    try:
+        obj = json.loads(snssai) if isinstance(snssai, str) else snssai
+        if isinstance(obj, dict) and "sst" in obj:
+            return int(obj["sst"])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def parse_dnn_names(dnn_json: str | None) -> list[str]:
+    if not dnn_json:
+        return []
+    try:
+        obj = json.loads(dnn_json)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if isinstance(obj, dict):
+        return [str(k) for k in obj.keys()]
+    return []
+
 DNN_TEMPLATE = (
     '{{"oai":{{"pduSessionTypes":{{ "defaultSessionType": "IPV4"}},'
     '"sscModes": {{"defaultSscMode": "SSC_MODE_1"}},'
@@ -73,8 +321,9 @@ ROW_RE = re.compile(
 STATIC_IP_RE = re.compile(r'"ipv4Addr"\s*:\s*"([^"]+)"')
 # SMF assigns the live PDU address (often ignores UDR staticIpAddress).
 SMF_SUPI_RE = re.compile(r"imsi-(\d{15})")
+# Session allocation only — do not match SMF pool banner "PAA Ipv4: 10.0.1.2".
 SMF_PAA_RE = re.compile(
-    r"(?:PAA,\s*Ipv4 Address:|UE IPv4 Address|PAA IPv4:)\s*(\d+\.\d+\.\d+\.\d+)",
+    r"(?:PAA,\s*Ipv4 Address:|UE IPv4 Address)\s*(\d+\.\d+\.\d+\.\d+)",
     re.IGNORECASE,
 )
 
@@ -142,6 +391,9 @@ def list_subscriptions() -> list[dict[str, Any]]:
         ueid = row["ueid"]
         sm = sm_by_ue.get(ueid) or {}
         st = auth_status.get(ueid) or {}
+        dnn_json = sm.get("dnnConfigurations")
+        snssai = sm.get("singleNssai")
+        dnns = parse_dnn_names(dnn_json)
         out.append(
             {
                 "imsi": ueid,
@@ -149,8 +401,11 @@ def list_subscriptions() -> list[dict[str, Any]]:
                 "auth_method": row.get("authenticationMethod"),
                 "algorithm": row.get("algorithmId"),
                 "plmn": sm.get("servingPlmnid"),
-                "snssai": sm.get("singleNssai"),
-                "static_ip": parse_static_ip(sm.get("dnnConfigurations")),
+                "snssai": snssai,
+                "nssai_sst": parse_nssai_sst(snssai),
+                "dnn": dnns[0] if dnns else None,
+                "dnns": dnns,
+                "static_ip": parse_static_ip(dnn_json),
                 "auth_ok": bool(st["success"]) if st else None,
                 "auth_at": st.get("timeStamp"),
                 "auth_type": st.get("authType"),
@@ -375,6 +630,7 @@ def fetch_smf_pdu_ips() -> dict[str, str]:
 
 
 def merge_ues() -> dict[str, Any]:
+    lab = load_lab()
     subs = list_subscriptions()
     amf = fetch_amf_status()
     smf_ips = fetch_smf_pdu_ips()
@@ -385,19 +641,28 @@ def merge_ues() -> dict[str, Any]:
     ues = []
     for s in subs:
         live = amf.get(s["imsi"]) or {}
-        ues.append(
+        mm = resolve_mm_state(s["imsi"], live)
+        # PDU IP only while AMF still has the UE registered; SMF logs linger.
+        pdu = smf_ips.get(s["imsi"]) if mm == "5GMM-REGISTERED" else None
+        row = enrich_ue_row(
+            s["imsi"],
             {
                 **s,
-                "mm_state": resolve_mm_state(s["imsi"], live),
+                "mm_state": mm,
                 "guti": live.get("guti"),
                 "cell_id": live.get("cell_id"),
                 "ran_ue_ngap_id": live.get("ran_ue_ngap_id"),
                 "amf_ue_ngap_id": live.get("amf_ue_ngap_id"),
                 # Live PDU address from SMF; static_ip remains the UDR seed.
-                "pdu_ip": smf_ips.get(s["imsi"]),
-            }
+                "pdu_ip": pdu,
+            },
+            lab,
         )
-    return {"ues": ues, "amf_error": amf_error}
+        ues.append(row)
+    return {
+        "ues": ues,
+        "amf_error": amf_error,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -437,6 +702,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ues":
                 self._json(200, merge_ues())
                 return
+            if path == "/api/lab":
+                lab = load_lab()
+                self._json(
+                    200,
+                    {
+                        "identity": lab.get("identity"),
+                        "ran": lab.get("ran"),
+                        "cn": lab.get("cn"),
+                        "gnbs": lab.get("gnbs") or [],
+                    },
+                )
+                return
             if path == "/api/health":
                 self._json(
                     200,
@@ -445,6 +722,7 @@ class Handler(BaseHTTPRequestHandler):
                         "mysql": f"{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DB}",
                         "amf": AMF_CONTAINER,
                         "port": PORT,
+                        "lab_json": str(LAB_PATH),
                     },
                 )
                 return

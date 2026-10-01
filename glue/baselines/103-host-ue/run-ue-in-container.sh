@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run ON 103. Start nr-uesoftmodem inside an already-running sine-user-* .
 # start_ut.py calls this when the catalog row has ue_autostart.
+# Carrier (PRB/band/μ/freq/ssb) comes from catalog common.ran via UE_* env.
 # Usage:
 #   ./run-ue-in-container.sh sine-user-vCA981
 #   UE_GNB=10.51.1.254 UE_BACKGROUND=1 ./run-ue-in-container.sh sine-user-5gG214
@@ -45,11 +46,15 @@ for key, env in keys:
 
 UE_GNB=${UE_GNB:-192.168.0.105}
 UE_IMSI=${UE_IMSI:-${imsi:-001010000000001}}
-# Must match gNB carrier (lab default: 106 PRB / ~10 MHz @ μ=1 for bent-pipe rfsim).
-UE_PRB=${UE_PRB:-106}
+# Must match gNB carrier (catalog common.ran / lab default: 24 PRB @ μ=1, --ssb 24).
+# 24 PRB + threequarter (-E) → 11.52 Msps, OAI PRACH AssertFatal.
+# Only set UE_THREE_QUARTER=1 for legacy 106 PRB.
+UE_PRB=${UE_PRB:-24}
 UE_NUMEROLOGY=${UE_NUMEROLOGY:-1}
 UE_BAND=${UE_BAND:-78}
 UE_DL_FREQ=${UE_DL_FREQ:-3319680000}
+UE_SSB=${UE_SSB:-24}
+UE_THREE_QUARTER=${UE_THREE_QUARTER:-0}
 UE_AMF=${SINE_CN_AMF:-${amf:-}}
 UE_SMF=${SINE_CN_SMF:-${smf:-}}
 UE_UPF=${SINE_CN_UPF:-${upf:-}}
@@ -71,31 +76,60 @@ if docker top "$CNAME" -eo pid,cmd 2>/dev/null | grep -q '[n]r-uesoftmodem'; the
   exit 0
 fi
 
-echo "rfsim -> ${UE_GNB}:4043  imsi ${UE_IMSI}  -r ${UE_PRB} μ=${UE_NUMEROLOGY} band ${UE_BAND} -C ${UE_DL_FREQ}"
+TQ_FLAG=""
+if [ "$UE_THREE_QUARTER" = "1" ]; then
+  TQ_FLAG="-E"
+fi
+
+echo "rfsim -> ${UE_GNB}:4043  imsi ${UE_IMSI}  -r ${UE_PRB} μ=${UE_NUMEROLOGY} band ${UE_BAND} -C ${UE_DL_FREQ} --ssb ${UE_SSB}${TQ_FLAG:+ $TQ_FLAG}"
 if [ -n "$UE_AMF" ]; then
   echo "cn  AMF ${UE_AMF}  SMF ${UE_SMF:-?}  UPF ${UE_UPF:-?}  DN ${UE_DN:-?}  gNB-NG ${UE_GNB_NG:-?}"
 fi
+
+# Build argv; optional -E after -O.
 ue_cmd=(
   "$BUILD/nr-uesoftmodem"
   -O /oai-ran/conf/nrue.uicc.yaml
-  -E --rfsim
+)
+if [ -n "$TQ_FLAG" ]; then
+  ue_cmd+=(-E)
+fi
+ue_cmd+=(
+  --rfsim
   --rfsimulator.[0].serveraddr "$UE_GNB"
   -r "${UE_PRB}" --numerology "${UE_NUMEROLOGY}" --band "${UE_BAND}" -C "${UE_DL_FREQ}"
+  --ssb "${UE_SSB}"
   --uicc0.imsi "$UE_IMSI"
 )
 
 if [ "$UE_BACKGROUND" = 1 ]; then
-  docker exec -d -u root \
-    -e LD_LIBRARY_PATH="$BUILD" \
-    -e UE_GNB="$UE_GNB" \
-    -e UE_IMSI="$UE_IMSI" \
-    -e UE_PRB="$UE_PRB" \
-    -e UE_NUMEROLOGY="$UE_NUMEROLOGY" \
-    -e UE_BAND="$UE_BAND" \
-    -e UE_DL_FREQ="$UE_DL_FREQ" \
-    "$CNAME" \
-    sh -c 'exec "$1" -O /oai-ran/conf/nrue.uicc.yaml -E --rfsim --rfsimulator.[0].serveraddr "$UE_GNB" -r "$UE_PRB" --numerology "$UE_NUMEROLOGY" --band "$UE_BAND" -C "$UE_DL_FREQ" --uicc0.imsi "$UE_IMSI" > /tmp/nr-ue.log 2>&1' \
-    sh "$BUILD/nr-uesoftmodem"
+  if [ -n "$TQ_FLAG" ]; then
+    docker exec -d -u root \
+      -e LD_LIBRARY_PATH="$BUILD" \
+      -e UE_GNB="$UE_GNB" \
+      -e UE_IMSI="$UE_IMSI" \
+      -e UE_PRB="$UE_PRB" \
+      -e UE_NUMEROLOGY="$UE_NUMEROLOGY" \
+      -e UE_BAND="$UE_BAND" \
+      -e UE_DL_FREQ="$UE_DL_FREQ" \
+      -e UE_SSB="$UE_SSB" \
+      "$CNAME" \
+      sh -c 'exec "$1" -O /oai-ran/conf/nrue.uicc.yaml -E --rfsim --rfsimulator.[0].serveraddr "$UE_GNB" -r "$UE_PRB" --numerology "$UE_NUMEROLOGY" --band "$UE_BAND" -C "$UE_DL_FREQ" --ssb "$UE_SSB" --uicc0.imsi "$UE_IMSI" > /tmp/nr-ue.log 2>&1' \
+      sh "$BUILD/nr-uesoftmodem"
+  else
+    docker exec -d -u root \
+      -e LD_LIBRARY_PATH="$BUILD" \
+      -e UE_GNB="$UE_GNB" \
+      -e UE_IMSI="$UE_IMSI" \
+      -e UE_PRB="$UE_PRB" \
+      -e UE_NUMEROLOGY="$UE_NUMEROLOGY" \
+      -e UE_BAND="$UE_BAND" \
+      -e UE_DL_FREQ="$UE_DL_FREQ" \
+      -e UE_SSB="$UE_SSB" \
+      "$CNAME" \
+      sh -c 'exec "$1" -O /oai-ran/conf/nrue.uicc.yaml --rfsim --rfsimulator.[0].serveraddr "$UE_GNB" -r "$UE_PRB" --numerology "$UE_NUMEROLOGY" --band "$UE_BAND" -C "$UE_DL_FREQ" --ssb "$UE_SSB" --uicc0.imsi "$UE_IMSI" > /tmp/nr-ue.log 2>&1' \
+      sh "$BUILD/nr-uesoftmodem"
+  fi
   echo "nr-uesoftmodem background in $CNAME; docker exec $CNAME tail -f /tmp/nr-ue.log"
 else
   exec_flags=(-i)

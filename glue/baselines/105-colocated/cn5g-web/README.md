@@ -1,6 +1,6 @@
 # oai-cn5g Web UI（9999）
 
-105 上的轻量 sidecar：向 `oai_db` 添加/删除 UE 订阅，并从 `oai-amf` 日志读 5GMM 连接状态。**不改** `oai-cn5g` compose/镜像。
+105 上的轻量 sidecar：只读展示核心网 / gNB / UE 状态（5GMM 来自 `oai-amf` 日志）。订阅增删走 API 或 MySQL。**不改** `oai-cn5g` compose/镜像。
 
 ## 地址
 
@@ -28,13 +28,34 @@ sudo systemctl enable --now oai-cn5g-web
 
 ## 行为
 
-- **添加 UE**：写入 `AuthenticationSubscription` + `SessionManagementSubscriptionData`（Ki/OPc 与 OAI 默认种子相同；DNN `oai` 静态 IP 自动 `10.0.0.x`）。
+- **只读状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
 - **连接状态**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
-- 软 UE 须 `--uicc0.imsi <IMSI>`，密钥与库内默认一致。
+- 订阅增删仍可用 API（`POST` / `DELETE /api/ues`），或直接改 MySQL。
 
 ## API
 
 - `GET /api/health`
-- `GET /api/ues`
-- `POST /api/ues` — body 可选 `{"imsi":"001010000000005"}`
+- `GET /api/lab` — Identity / RAN / CN / **gnbs[]**（`lab.json`）
+- `GET /api/ues` — 订阅 + AMF/SMF 状态；每行附带 `name`/`ue_gw`/`ue_gnb`/RAN/AMF
+- `POST /api/ues` — body 可选 `{"imsi":"001010000000005"}`（API 保留，UI 不提供）
 - `DELETE /api/ues/<imsi>`
+
+## 页面布局
+
+1. **Core (CN)**：PLMN · AMF · SMF · UPF · DN · DNN/SST
+2. **gNB**：表格式列表（`lab.json` → `gnbs[]`；可多条；缺省时由 identity+ran+cn 合成一条）
+3. **UE**：订阅与 5GMM 状态表
+
+`ran.prb` / `gnbs[].prb` 镜像 `ut/catalog.json` `common.ran`。
+
+## UE 表格列
+
+| 列 | 来源 |
+|---|---|
+| Name / GW / gNB | `lab.json` inventory（缺省仅 GW/gNB 用实验室默认） |
+| RAN | band · DL MHz · PRB · μ（同源 catalog `common.ran`） |
+| Channel | AWGN · ploss |
+| DNN / SST | MySQL 订阅；缺省回落 lab |
+| AMF | lab 默认 `192.168.70.132` |
+
+改 `lab.json` 后重启 `oai-cn5g-web`（或至少确保文件在安装目录）。`install.sh` 会拷贝 `lab.json`。
