@@ -29,24 +29,39 @@ sudo systemctl enable --now oai-cn5g-web
 ## 行为
 
 - **只读状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
+- **Core**：上排静态配置（PLMN / DNN / SST / AMF·SMF·UPF·DN IP）；下排容器健康指示灯（AMF、SMF、UPF、DNN、PE 等，绿=健康运行）。
+- **gNB**：实时状态 + AMF NG；**Host** 列在表末（`lab.json` `host` / `host_ip`）。
 - **连接状态**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
 - 订阅增删仍可用 API（`POST` / `DELETE /api/ues`），或直接改 MySQL。
 
 ## API
 
-- `GET /api/health`
-- `GET /api/lab` — Identity / RAN / CN / **gnbs[]**（`lab.json`）
+- `GET /api/health` — 含 `containers[]` 健康摘要
+- `GET /api/lab` — Identity / RAN / CN / **gnbs[]** / **containers[]**
 - `GET /api/ues` — 订阅 + AMF/SMF 状态；每行附带 `name`/`ue_gw`/`ue_gnb`/RAN/AMF
 - `POST /api/ues` — body 可选 `{"imsi":"001010000000005"}`（API 保留，UI 不提供）
 - `DELETE /api/ues/<imsi>`
 
 ## 页面布局
 
-1. **Core (CN)**：PLMN · AMF · SMF · UPF · DN · DNN/SST
+1. **Core (CN)**：静态配置一行 + 容器健康指示灯一行
 2. **gNB**：表格式列表（`lab.json` → `gnbs[]`；可多条；缺省时由 identity+ran+cn 合成一条）
 3. **UE**：订阅与 5GMM 状态表
 
 `ran.prb` / `gnbs[].prb` 镜像 `ut/catalog.json` `common.ran`。
+
+容器列表默认：AMF / SMF / UPF / DNN(`oai-ext-dn`) / PE(`sine-5g-pe`) / NRF / UDR / UDM / AUSF / MySQL；可用 `lab.json` → `cn.containers` 覆盖（`{label, container}`）。
+
+## gNB 表格列
+
+| 列 | 来源 |
+|---|---|
+| Name / Type | `gnbs[].name`（如 `gnbCQ001`）· `kind`（TN） |
+| Status | `systemctl` 单元 + `nr-softmodem` + rfsim 端口监听 → `running` / `starting` / `stopped` / `failed` |
+| AMF NG | `docker logs oai-amf` 周期性 gNB 表（`Connected` 等） |
+| RAN / Channel | band · DL · PRB · μ / AWGN · ploss |
+| Lon / Lat | `gnbs[].lon` / `lat`（TN 固定站与 `gsCQ` 同址：106.48, 29.591） |
+| Host（末列） | `gnbs[].host` + `host_ip` |
 
 ## UE 表格列
 

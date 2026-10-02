@@ -128,17 +128,26 @@
   },
   "gnbs": [
     {
-      "name": "gnb-rfsim",
+      "name": "gnbCQ001",
+      "kind": "TN",
+      "mobility": "fixed",
       "ue_gw": "gsCQ",
+      "host": "5gcore",
+      "host_ip": "192.168.0.105",
+      "unit": "oai-gnb",
       "rfsim": "10.51.1.254",
       "rfsim_port": 4043,
       "gnb_ng": "192.168.70.190",
+      "lon": 106.48,
+      "lat": 29.591,
+      "alt_m": 10.05,
       "band": 78,
       "dl_freq_mhz": 3319.68,
       "prb": 24,
       "numerology": 1,
       "channel_model": "AWGN",
-      "ploss_db": 20
+      "ploss_db": 20,
+      "note": "TN fixed gNB colocated with gsCQ (gw/catalog.json cartographicDegrees)"
     }
   ]
 }

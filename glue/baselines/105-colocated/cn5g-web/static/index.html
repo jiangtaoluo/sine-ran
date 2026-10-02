@@ -115,17 +115,65 @@
       border: 1px solid var(--line);
       font-weight: 500;
     }
-    .cn-grid {
+    .cn-static {
       display: grid;
       gap: 0.35rem 1.25rem;
-      grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
       font-size: 0.86rem;
       line-height: 1.5;
     }
-    .cn-grid strong {
+    .cn-static strong {
       color: var(--muted);
       font-weight: 500;
       margin-right: 0.35rem;
+    }
+    .cn-health {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem 1.1rem;
+      margin-top: 0.7rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid var(--line);
+    }
+    .cn-node {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.84rem;
+      min-width: 5.5rem;
+    }
+    .cn-node .lbl {
+      color: var(--text);
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+    .cn-node .sub {
+      color: var(--muted);
+      font-size: 0.72rem;
+      margin-left: 0.1rem;
+    }
+    .lamp {
+      width: 0.62rem;
+      height: 0.62rem;
+      border-radius: 50%;
+      flex: 0 0 auto;
+      background: var(--muted);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--muted) 35%, transparent);
+    }
+    .lamp.ok {
+      background: var(--ok);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 45%, transparent),
+                  0 0 8px color-mix(in srgb, var(--ok) 55%, transparent);
+    }
+    .lamp.warn {
+      background: var(--warn);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent),
+                  0 0 8px color-mix(in srgb, var(--warn) 45%, transparent);
+    }
+    .lamp.bad {
+      background: var(--bad);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 45%, transparent),
+                  0 0 8px color-mix(in srgb, var(--bad) 45%, transparent);
     }
     .table-wrap {
       flex: 1 1 auto;
@@ -167,11 +215,19 @@
     col.c-cell { width: 10ch; }
     col.c-auth { width: 18ch; }
     col.g-name { width: 12ch; }
+    col.g-kind { width: 6ch; }
+    col.g-host { width: 22ch; }
+    col.g-stat { width: 12ch; }
+    col.g-amf  { width: 14ch; }
     col.g-gw   { width: 8ch; }
     col.g-rf   { width: 18ch; }
     col.g-ng   { width: 16ch; }
-    col.g-ran  { width: 28ch; }
-    col.g-chan { width: 16ch; }
+    col.g-ran  { width: 26ch; }
+    col.g-chan { width: 14ch; }
+    col.g-ll   { width: 22ch; }
+    .state.run { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+    .state.stop { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+    .state.start { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
     th, td {
       text-align: left;
       padding: 0.5rem 0.45rem;
@@ -233,7 +289,8 @@
   <main>
     <section class="panel cn-panel" aria-label="Core network">
       <div class="section-head"><h2>Core (CN)</h2></div>
-      <div class="cn-grid" id="cnGrid">loading…</div>
+      <div class="cn-static" id="cnStatic">loading…</div>
+      <div class="cn-health" id="cnHealth" aria-label="Container health"></div>
     </section>
 
     <section class="panel gnb-panel" aria-label="gNB list">
@@ -245,24 +302,34 @@
         <table>
           <colgroup>
             <col class="g-name" />
+            <col class="g-kind" />
+            <col class="g-stat" />
+            <col class="g-amf" />
             <col class="g-gw" />
             <col class="g-rf" />
             <col class="g-ng" />
             <col class="g-ran" />
             <col class="g-chan" />
+            <col class="g-ll" />
+            <col class="g-host" />
           </colgroup>
           <thead>
             <tr>
               <th>Name</th>
+              <th>Type</th>
+              <th>Status</th>
+              <th>AMF NG</th>
               <th>GW</th>
               <th>rfsim</th>
               <th>NG</th>
               <th>RAN</th>
               <th>Channel</th>
+              <th>Lon / Lat</th>
+              <th>Host</th>
             </tr>
           </thead>
           <tbody id="gnbBody">
-            <tr><td colspan="6" class="meta">…</td></tr>
+            <tr><td colspan="11" class="meta">…</td></tr>
           </tbody>
         </table>
       </div>
@@ -323,7 +390,8 @@
   <script>
     const tbody = document.getElementById('tbody');
     const gnbBody = document.getElementById('gnbBody');
-    const cnGrid = document.getElementById('cnGrid');
+    const cnStatic = document.getElementById('cnStatic');
+    const cnHealth = document.getElementById('cnHealth');
     const statusLine = document.getElementById('statusLine');
     const gnbCount = document.getElementById('gnbCount');
     const ueCount = document.getElementById('ueCount');
@@ -350,6 +418,7 @@
       mcc: '001',
       mnc: '01',
       gnbs: [],
+      containers: [],
       inventory: {},
     };
 
@@ -382,6 +451,9 @@
       if (cn.mcc) LAB.mcc = cn.mcc;
       if (cn.mnc) LAB.mnc = cn.mnc;
       LAB.gnbs = Array.isArray(lab && lab.gnbs) ? lab.gnbs.filter(g => g && typeof g === 'object') : [];
+      LAB.containers = Array.isArray(lab && lab.containers)
+        ? lab.containers.filter(c => c && typeof c === 'object')
+        : [];
     }
 
     function ranParts(o) {
@@ -401,11 +473,20 @@
 
     function defaultGnbs() {
       return [{
-        name: 'gnb-rfsim',
+        name: 'gnbCQ001',
+        kind: 'TN',
+        mobility: 'fixed',
         ue_gw: LAB.ue_gw,
+        host: '—',
+        host_ip: '',
+        status: 'unknown',
+        amf_ng: '—',
         rfsim: LAB.ue_gnb,
         rfsim_port: 4043,
         gnb_ng: LAB.gnb_ng,
+        lon: 106.48,
+        lat: 29.591,
+        alt_m: 10.05,
         band: LAB.band,
         dl_freq_mhz: LAB.dl_freq_mhz,
         prb: LAB.prb,
@@ -415,15 +496,50 @@
       }];
     }
 
+    function gnbStatusClass(st) {
+      const s = String(st || '').toLowerCase();
+      if (s === 'running') return 'run';
+      if (s === 'starting') return 'start';
+      if (s === 'stopped' || s === 'failed') return 'stop';
+      return 'unk';
+    }
+
+    function lampClass(health) {
+      const h = String(health || '').toLowerCase();
+      if (h === 'ok') return 'ok';
+      if (h === 'starting') return 'warn';
+      if (h === 'unhealthy' || h === 'down' || h === 'missing') return 'bad';
+      return '';
+    }
+
     function renderCn() {
       const plmn = (LAB.mcc || '') + (LAB.mnc || '');
-      cnGrid.innerHTML =
+      cnStatic.innerHTML =
         '<div><strong>PLMN</strong><code>' + esc(plmn || '—') + '</code></div>' +
+        '<div><strong>DNN</strong><code>' + esc(LAB.dnn || '—') + '</code></div>' +
+        '<div><strong>SST</strong><code>' + esc(LAB.nssai_sst != null ? LAB.nssai_sst : '—') + '</code></div>' +
         '<div><strong>AMF</strong><code>' + esc(LAB.amf || '—') + '</code></div>' +
         '<div><strong>SMF</strong><code>' + esc(LAB.smf || '—') + '</code></div>' +
         '<div><strong>UPF</strong><code>' + esc(LAB.upf || '—') + '</code></div>' +
         '<div><strong>DN</strong><code>' + esc(LAB.dn || '—') + '</code></div>' +
-        '<div><strong>DNN / SST</strong><code>' + esc(LAB.dnn || '—') + '</code> / ' + esc(LAB.nssai_sst != null ? LAB.nssai_sst : '—') + '</div>';
+        '<div><strong>gNB NG</strong><code>' + esc(LAB.gnb_ng || '—') + '</code></div>';
+
+      const nodes = LAB.containers.length ? LAB.containers : [
+        { label: 'AMF', container: 'oai-amf', health: 'missing', status: '—' },
+        { label: 'SMF', container: 'oai-smf', health: 'missing', status: '—' },
+        { label: 'UPF', container: 'oai-upf', health: 'missing', status: '—' },
+        { label: 'DNN', container: 'oai-ext-dn', health: 'missing', status: '—' },
+        { label: 'PE', container: 'sine-5g-pe', health: 'missing', status: '—' },
+      ];
+      cnHealth.innerHTML = nodes.map(c => {
+        const label = dash(c.label || c.container);
+        const health = c.health || 'missing';
+        const tip = (c.container || label) + ' · ' + (c.status || health);
+        return '<div class="cn-node" title="' + esc(tip) + '">' +
+          '<span class="lamp ' + lampClass(health) + '" aria-hidden="true"></span>' +
+          '<span class="lbl">' + esc(label) + '</span>' +
+          '</div>';
+      }).join('');
     }
 
     function renderGnbs() {
@@ -431,19 +547,34 @@
       gnbCount.textContent = gnbs.length + ' gNB';
       gnbBody.innerHTML = gnbs.map(g => {
         const name = dash(g.name);
+        const kind = dash(g.kind || (g.mobility === 'fixed' ? 'TN' : ''));
+        const hostLabel = g.host_ip
+          ? (dash(g.host) + ' (' + g.host_ip + ')')
+          : dash(g.host);
+        const st = dash(g.status || 'unknown');
+        const stCls = gnbStatusClass(g.status);
+        const unitHint = g.unit_state ? ('unit ' + g.unit_state) : '';
+        const amfNg = dash(g.amf_ng);
         const gw = dash(g.ue_gw);
         const port = g.rfsim_port != null ? g.rfsim_port : 4043;
         const rf = g.rfsim ? (g.rfsim + ':' + port) : '—';
         const ng = dash(g.gnb_ng);
         const ran = ranParts(g);
         const chan = channelParts(g);
+        const loc = locationText(g);
+        const locTitle = locationTitle(g) || loc;
         return '<tr>' +
           '<td title="' + esc(name) + '">' + esc(name) + '</td>' +
+          '<td title="' + esc((g.mobility ? g.mobility + ' · ' : '') + kind) + '">' + esc(kind) + '</td>' +
+          '<td title="' + esc(unitHint || st) + '"><span class="state ' + stCls + '">' + esc(st) + '</span></td>' +
+          '<td title="' + esc(amfNg) + '">' + esc(amfNg) + '</td>' +
           '<td title="' + esc(gw) + '">' + esc(gw) + '</td>' +
           '<td title="' + esc(rf) + '"><code>' + esc(rf) + '</code></td>' +
           '<td title="' + esc(ng) + '"><code>' + esc(ng) + '</code></td>' +
           '<td title="' + esc(ran) + '">' + esc(ran) + '</td>' +
           '<td title="' + esc(chan) + '">' + esc(chan) + '</td>' +
+          '<td title="' + esc(locTitle) + '"><code>' + esc(loc) + '</code></td>' +
+          '<td title="' + esc(hostLabel) + '"><code>' + esc(hostLabel) + '</code></td>' +
           '</tr>';
       }).join('');
     }

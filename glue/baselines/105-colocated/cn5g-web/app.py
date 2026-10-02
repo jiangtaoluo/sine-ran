@@ -28,10 +28,30 @@ MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "test")
 MYSQL_DB = os.environ.get("MYSQL_DB", "oai_db")
 AMF_CONTAINER = os.environ.get("AMF_CONTAINER", "oai-amf")
 SMF_CONTAINER = os.environ.get("SMF_CONTAINER", "oai-smf")
+GNB_UNIT = os.environ.get("GNB_UNIT", "oai-gnb")
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "9999"))
 # Hold last known 5GMM across brief AMF-table gaps (dereg → re-reg).
 MM_STICKY_SEC = float(os.environ.get("MM_STICKY_SEC", "60"))
+
+# Core container health probes: (label, docker name). Override via lab.json cn.containers.
+_DEFAULT_CN_CONTAINERS: list[tuple[str, str]] = [
+    ("AMF", "oai-amf"),
+    ("SMF", "oai-smf"),
+    ("UPF", "oai-upf"),
+    ("DNN", "oai-ext-dn"),
+    ("PE", "sine-5g-pe"),
+    ("NRF", "oai-nrf"),
+    ("UDR", "oai-udr"),
+    ("UDM", "oai-udm"),
+    ("AUSF", "oai-ausf"),
+    ("MySQL", "mysql"),
+]
+
+AMF_GNB_ROW_RE = re.compile(
+    r"\|\s*\d+\s*\|\s*(Connected|Disconnected|Idle|Unknown)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*([^|]+)\|",
+    re.IGNORECASE,
+)
 
 _mm_sticky_lock = threading.Lock()
 # imsi -> (mm_state, monotonic timestamp of last real observation)
@@ -218,18 +238,52 @@ def load_lab() -> dict[str, Any]:
     return out
 
 
+def _local_host_identity() -> tuple[str, str]:
+    """Hostname and a best-effort management IPv4 for this cn5g-web host."""
+    import socket
+
+    host = socket.gethostname() or "localhost"
+    ip = ""
+    try:
+        # Prefer a non-loopback IPv4 used to reach the default route.
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0] or ""
+        finally:
+            s.close()
+    except OSError:
+        pass
+    if not ip:
+        try:
+            ip = socket.gethostbyname(host)
+        except OSError:
+            ip = "127.0.0.1"
+    return host, ip
+
+
 def synthesize_gnbs(lab: dict[str, Any]) -> list[dict[str, Any]]:
     """One gNB row from identity + ran + cn when lab.json has no gnbs[]."""
     ident = lab.get("identity") or {}
     ran = lab.get("ran") or {}
     cn = lab.get("cn") or {}
+    host, host_ip = _local_host_identity()
     return [
         {
-            "name": "gnb-rfsim",
+            "name": "gnbCQ001",
+            "kind": "TN",
+            "mobility": "fixed",
             "ue_gw": ident.get("ue_gw") or "gsCQ",
+            "host": host,
+            "host_ip": host_ip,
+            "unit": GNB_UNIT,
             "rfsim": ident.get("ue_gnb") or "10.51.1.254",
             "rfsim_port": 4043,
             "gnb_ng": cn.get("gnb_ng") or "192.168.70.190",
+            # Same cartographicDegrees as sine gw/catalog.json Facilities/gsCQ
+            "lon": 106.48,
+            "lat": 29.591,
+            "alt_m": 10.05,
             "band": ran.get("band", 78),
             "dl_freq_mhz": ran.get("dl_freq_mhz", 3319.68),
             "prb": ran.get("prb", 24),
@@ -238,6 +292,213 @@ def synthesize_gnbs(lab: dict[str, Any]) -> list[dict[str, Any]]:
             "ploss_db": ran.get("ploss_db", 20),
         }
     ]
+
+
+def _systemd_unit_state(unit: str) -> str:
+    try:
+        r = subprocess.run(
+            ["systemctl", "is-active", unit],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    state = (r.stdout or "").strip().lower()
+    return state or "unknown"
+
+
+def _nr_softmodem_running() -> bool:
+    try:
+        r = subprocess.run(
+            ["pgrep", "-x", "nr-softmodem"],
+            capture_output=True,
+            timeout=4,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def _tcp_port_listening(port: int) -> bool:
+    try:
+        r = subprocess.run(
+            ["ss", "-ltn"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    needle = f":{int(port)}"
+    for line in (r.stdout or "").splitlines():
+        if "LISTEN" in line and needle in line:
+            return True
+    return False
+
+
+def parse_amf_gnb_table(log_text: str) -> dict[str, dict[str, str]]:
+    """Map gNB name -> {status, global_id, plmn} from AMF periodic dump."""
+    latest: dict[str, dict[str, str]] = {}
+    for m in AMF_GNB_ROW_RE.finditer(log_text or ""):
+        status, global_id, name, plmn = m.groups()
+        latest[name.strip()] = {
+            "amf_ng": status.strip(),
+            "global_id": global_id.strip(),
+            "plmn": plmn.strip(),
+        }
+    return latest
+
+
+def fetch_amf_gnb_status() -> dict[str, dict[str, str]]:
+    try:
+        proc = subprocess.run(
+            [
+                "docker",
+                "logs",
+                AMF_CONTAINER,
+                "--tail",
+                "2000",
+                "--since",
+                "5m",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    return parse_amf_gnb_table(text)
+
+
+def _cn_container_probes(lab: dict[str, Any]) -> list[tuple[str, str]]:
+    raw = (lab.get("cn") or {}).get("containers")
+    if not isinstance(raw, list) or not raw:
+        return list(_DEFAULT_CN_CONTAINERS)
+    out: list[tuple[str, str]] = []
+    for item in raw:
+        if isinstance(item, str) and item.strip():
+            out.append((item.strip(), item.strip()))
+        elif isinstance(item, dict):
+            name = str(item.get("container") or item.get("name") or "").strip()
+            label = str(item.get("label") or item.get("id") or name).strip()
+            if name:
+                out.append((label or name, name))
+    return out or list(_DEFAULT_CN_CONTAINERS)
+
+
+def _classify_container_health(state: str, status: str) -> str:
+    """Return ok | starting | unhealthy | down | missing."""
+    st = (state or "").strip().lower()
+    su = (status or "").strip().lower()
+    if not st:
+        return "missing"
+    if st != "running":
+        return "down"
+    if "unhealthy" in su:
+        return "unhealthy"
+    if "health: starting" in su:
+        return "starting"
+    # healthy, or running without a healthcheck
+    return "ok"
+
+
+def fetch_cn_containers(lab: dict[str, Any]) -> list[dict[str, Any]]:
+    """Docker health for AMF / SMF / UPF / DNN / PE / …"""
+    probes = _cn_container_probes(lab)
+    by_name: dict[str, tuple[str, str]] = {}
+    try:
+        proc = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        proc = None
+    if proc and proc.returncode == 0:
+        for line in (proc.stdout or "").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                by_name[parts[0].strip()] = (parts[1].strip(), parts[2].strip())
+            elif len(parts) == 2:
+                by_name[parts[0].strip()] = (parts[1].strip(), parts[1].strip())
+    out: list[dict[str, Any]] = []
+    for label, name in probes:
+        state, status = by_name.get(name, ("", ""))
+        health = _classify_container_health(state, status)
+        out.append(
+            {
+                "label": label,
+                "container": name,
+                "state": state or "missing",
+                "status": status or "not found",
+                "health": health,
+                "ok": health == "ok",
+            }
+        )
+    return out
+
+
+def enrich_gnbs(lab: dict[str, Any]) -> list[dict[str, Any]]:
+    """Static lab gnbs[] plus live unit / rfsim / AMF NG status."""
+    host_default, ip_default = _local_host_identity()
+    amf_gnbs = fetch_amf_gnb_status()
+    softmodem = _nr_softmodem_running()
+    out: list[dict[str, Any]] = []
+    for raw in lab.get("gnbs") or []:
+        if not isinstance(raw, dict):
+            continue
+        g = dict(raw)
+        name = str(g.get("name") or "gnbCQ001")
+        unit = str(g.get("unit") or GNB_UNIT)
+        port = int(g.get("rfsim_port") or 4043)
+        unit_state = _systemd_unit_state(unit)
+        rfsim_listen = _tcp_port_listening(port)
+        amf_row = amf_gnbs.get(name) or {}
+        if not amf_row:
+            # Transition: softmodem may still advertise legacy gnb-rfsim until restart
+            for alias in (g.get("amf_name"), "gnb-rfsim"):
+                if alias and alias in amf_gnbs:
+                    amf_row = amf_gnbs[alias]
+                    break
+        if not amf_row and len(amf_gnbs) == 1:
+            amf_row = next(iter(amf_gnbs.values()))
+        amf_ng = amf_row.get("amf_ng") or "—"
+        if unit_state == "active" and rfsim_listen:
+            status = "running"
+        elif softmodem and rfsim_listen:
+            status = "running"
+        elif unit_state in ("activating", "reloading"):
+            status = "starting"
+        elif unit_state in ("failed",):
+            status = "failed"
+        elif unit_state in ("inactive", "dead") or not softmodem:
+            status = "stopped"
+        else:
+            status = "unknown"
+        g.update(
+            {
+                "name": name,
+                "host": g.get("host") or host_default,
+                "host_ip": g.get("host_ip") or ip_default,
+                "unit": unit,
+                "unit_state": unit_state,
+                "process": softmodem,
+                "rfsim_listen": rfsim_listen,
+                "amf_ng": amf_ng,
+                "global_id": amf_row.get("global_id"),
+                "status": status,
+            }
+        )
+        out.append(g)
+    return out
 
 
 def enrich_ue_row(imsi: str, base: dict[str, Any], lab: dict[str, Any]) -> dict[str, Any]:
@@ -710,19 +971,23 @@ class Handler(BaseHTTPRequestHandler):
                         "identity": lab.get("identity"),
                         "ran": lab.get("ran"),
                         "cn": lab.get("cn"),
-                        "gnbs": lab.get("gnbs") or [],
+                        "gnbs": enrich_gnbs(lab),
+                        "containers": fetch_cn_containers(lab),
                     },
                 )
                 return
             if path == "/api/health":
+                lab = load_lab()
+                containers = fetch_cn_containers(lab)
                 self._json(
                     200,
                     {
-                        "ok": True,
+                        "ok": all(c.get("ok") for c in containers) if containers else True,
                         "mysql": f"{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DB}",
                         "amf": AMF_CONTAINER,
                         "port": PORT,
                         "lab_json": str(LAB_PATH),
+                        "containers": containers,
                     },
                 )
                 return

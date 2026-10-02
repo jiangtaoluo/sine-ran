@@ -22,7 +22,7 @@ journalctl -u oai-gnb -e
 tail -f ~/ran-logs/gnb.log
 ```
 
-出门：`pgrep nr-softmodem`、`ss -lntp | grep 4043`、AMF 里 `gnb-rfsim` = **Connected**、`ip -4 addr` 有 `192.168.70.190`。
+出门：`pgrep nr-softmodem`、`ss -lntp | grep 4043`、AMF 里 `gnbCQ001` = **Connected**、`ip -4 addr` 有 `192.168.70.190`。
 
 异机 UE：`--rfsimulator.[0].serveraddr 192.168.0.105`（不要 127.0.0.1）。103 已验证脚本见 [103-host-ue](../103-host-ue/BASELINE.md)。
 
