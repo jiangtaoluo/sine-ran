@@ -214,6 +214,7 @@
     col.c-guti { width: 22ch; }
     col.c-cell { width: 10ch; }
     col.c-auth { width: 18ch; }
+    col.c-uhost { width: 15ch; }
     col.g-name { width: 12ch; }
     col.g-kind { width: 6ch; }
     col.g-host { width: 22ch; }
@@ -225,6 +226,7 @@
     col.g-ran  { width: 26ch; }
     col.g-chan { width: 14ch; }
     col.g-ll   { width: 22ch; }
+    .ng-bad { color: var(--bad); font-weight: 600; }
     .state.run { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
     .state.stop { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 12%, transparent); }
     .state.start { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
@@ -358,6 +360,7 @@
             <col class="c-guti" />
             <col class="c-cell" />
             <col class="c-auth" />
+            <col class="c-uhost" />
           </colgroup>
           <thead>
             <tr>
@@ -376,10 +379,11 @@
               <th>GUTI</th>
               <th>Cell</th>
               <th>Last auth</th>
+              <th>Host</th>
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr><td colspan="15" class="meta">…</td></tr>
+            <tr><td colspan="16" class="meta">…</td></tr>
           </tbody>
         </table>
       </div>
@@ -397,7 +401,7 @@
     const ueCount = document.getElementById('ueCount');
     const amfErr = document.getElementById('amfErr');
     const pageErr = document.getElementById('pageErr');
-    const COLS = 15;
+    const COLS = 16;
 
     const LAB = {
       ue_gw: 'gsCQ',
@@ -504,6 +508,12 @@
       return 'unk';
     }
 
+    function amfNgClass(st) {
+      const s = String(st || '').toLowerCase();
+      if (s.includes('disconnect')) return 'ng-bad';
+      return '';
+    }
+
     function lampClass(health) {
       const h = String(health || '').toLowerCase();
       if (h === 'ok') return 'ok';
@@ -567,7 +577,7 @@
           '<td title="' + esc(name) + '">' + esc(name) + '</td>' +
           '<td title="' + esc((g.mobility ? g.mobility + ' · ' : '') + kind) + '">' + esc(kind) + '</td>' +
           '<td title="' + esc(unitHint || st) + '"><span class="state ' + stCls + '">' + esc(st) + '</span></td>' +
-          '<td title="' + esc(amfNg) + '">' + esc(amfNg) + '</td>' +
+          '<td title="' + esc(amfNg) + '" class="' + amfNgClass(g.amf_ng) + '">' + esc(amfNg) + '</td>' +
           '<td title="' + esc(gw) + '">' + esc(gw) + '</td>' +
           '<td title="' + esc(rf) + '"><code>' + esc(rf) + '</code></td>' +
           '<td title="' + esc(ng) + '"><code>' + esc(ng) + '</code></td>' +
@@ -678,6 +688,8 @@
         const guti = dash(u.guti);
         const cell = dash(u.cell_id);
         const auth = dash(u.auth_at);
+        const host = dash(u.host_ip);
+        const hostTitle = u.ut_container ? (host + ' · ' + u.ut_container) : host;
         const mm = u.mm_state || '';
         return '<tr>' +
           '<td title="' + esc(name) + '">' + esc(name) + '</td>' +
@@ -695,6 +707,7 @@
           '<td title="' + esc(guti) + '"><code>' + esc(guti) + '</code></td>' +
           '<td title="' + esc(cell) + '">' + esc(cell) + '</td>' +
           '<td title="' + esc(auth) + '">' + esc(auth) + '</td>' +
+          '<td title="' + esc(hostTitle) + '"><code>' + esc(host) + '</code></td>' +
           '</tr>';
       }).join('');
     }

@@ -49,6 +49,7 @@ export MYSQL_DB="${MYSQL_DB:-oai_db}"
 export AMF_CONTAINER="${AMF_CONTAINER:-oai-amf}"
 export LISTEN_HOST="${LISTEN_HOST:-0.0.0.0}"
 export PORT="${PORT:-9999}"
+export SINE_MASTER_IP="${SINE_MASTER_IP:-192.168.0.101}"
 
 nohup "$DEST/.venv/bin/python" "$DEST/app.py" >>"$LOG" 2>&1 &
 echo $! >"$PIDFILE"

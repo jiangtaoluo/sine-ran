@@ -33,6 +33,10 @@ LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "9999"))
 # Hold last known 5GMM across brief AMF-table gaps (dereg → re-reg).
 MM_STICKY_SEC = float(os.environ.get("MM_STICKY_SEC", "60"))
+# SINE master UtRegistry: where each soft-UE container is attached.
+SINE_MASTER_IP = os.environ.get("SINE_MASTER_IP", "192.168.0.101")
+SINE_MONGO_URI = os.environ.get("SINE_MONGO_URI", f"mongodb://{SINE_MASTER_IP}:27017")
+UT_HOST_TTL_SEC = float(os.environ.get("UT_HOST_TTL_SEC", "5"))
 
 # Core container health probes: (label, docker name). Override via lab.json cn.containers.
 _DEFAULT_CN_CONTAINERS: list[tuple[str, str]] = [
@@ -52,6 +56,9 @@ AMF_GNB_ROW_RE = re.compile(
     r"\|\s*\d+\s*\|\s*(Connected|Disconnected|Idle|Unknown)\s*\|\s*(\S+)\s*\|\s*(\S+)\s*\|\s*([^|]+)\|",
     re.IGNORECASE,
 )
+
+_ut_host_lock = threading.Lock()
+_ut_host_cache: tuple[float, dict[str, dict[str, Any]], str | None] = (0.0, {}, None)
 
 _mm_sticky_lock = threading.Lock()
 # imsi -> (mm_state, monotonic timestamp of last real observation)
@@ -890,11 +897,54 @@ def fetch_smf_pdu_ips() -> dict[str, str]:
     return parse_smf_pdu_ips(text)
 
 
+def _query_ut_hosts() -> dict[str, dict[str, Any]]:
+    from pymongo import MongoClient
+
+    client = MongoClient(SINE_MONGO_URI, serverSelectionTimeoutMS=1500, connectTimeoutMS=1500)
+    try:
+        out: dict[str, dict[str, Any]] = {}
+        docs = client["sine"]["UtRegistry"].find(
+            {"status": "attached"},
+            {"_id": 0, "ut_id": 1, "name": 1, "container_id": 1, "host_ip": 1, "remote": 1},
+        )
+        for d in docs:
+            hp = (d.get("host_ip") or "").strip()
+            # Local attach stores no host_ip: the UT runs on the master itself.
+            info = {
+                "host_ip": hp if (d.get("remote") or hp) else SINE_MASTER_IP,
+                "container": d.get("container_id"),
+            }
+            for key in (d.get("ut_id"), d.get("name")):
+                if key:
+                    out[str(key)] = info
+        return out
+    finally:
+        client.close()
+
+
+def fetch_ut_hosts() -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Attached UT name → {host_ip, container} from SINE UtRegistry, cached briefly."""
+    global _ut_host_cache
+    with _ut_host_lock:
+        at, hosts, err = _ut_host_cache
+        if time.monotonic() - at < UT_HOST_TTL_SEC:
+            return hosts, err
+        try:
+            hosts, err = _query_ut_hosts(), None
+        except ImportError:
+            hosts, err = {}, "pymongo not installed"
+        except Exception as exc:
+            hosts, err = {}, f"UtRegistry: {exc}"
+        _ut_host_cache = (time.monotonic(), hosts, err)
+        return hosts, err
+
+
 def merge_ues() -> dict[str, Any]:
     lab = load_lab()
     subs = list_subscriptions()
     amf = fetch_amf_status()
     smf_ips = fetch_smf_pdu_ips()
+    ut_hosts, ut_host_error = fetch_ut_hosts()
     amf_error = None
     if "__error__" in amf:
         amf_error = amf.pop("__error__")["mm_state"]
@@ -919,10 +969,15 @@ def merge_ues() -> dict[str, Any]:
             },
             lab,
         )
+        ut = ut_hosts.get(str(row.get("name") or "")) or {}
+        inv = (lab.get("inventory") or {}).get(s["imsi"]) or {}
+        row["host_ip"] = ut.get("host_ip") or inv.get("host_ip")
+        row["ut_container"] = ut.get("container")
         ues.append(row)
     return {
         "ues": ues,
         "amf_error": amf_error,
+        "ut_host_error": ut_host_error,
     }
 
 

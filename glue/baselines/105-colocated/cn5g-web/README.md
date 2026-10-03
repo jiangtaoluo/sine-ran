@@ -72,5 +72,8 @@ sudo systemctl enable --now oai-cn5g-web
 | Channel | AWGN · ploss |
 | DNN / SST | MySQL 订阅；缺省回落 lab |
 | AMF | lab 默认 `192.168.70.132` |
+| Host（末列） | SINE master Mongo `sine.UtRegistry` 中已 attach 的 UT：远端取 `host_ip`，本地 attach 显示 master IP；未运行显示 `—`。可用 inventory `host_ip` 静态兜底 |
+
+Host 列需要 `pymongo`，并能连到 master Mongo：环境变量 `SINE_MASTER_IP`（默认 `192.168.0.101`）、`SINE_MONGO_URI`（默认 `mongodb://$SINE_MASTER_IP:27017`），结果缓存 `UT_HOST_TTL_SEC`（默认 5s）。
 
 改 `lab.json` 后重启 `oai-cn5g-web`（或至少确保文件在安装目录）。`install.sh` 会拷贝 `lab.json`。

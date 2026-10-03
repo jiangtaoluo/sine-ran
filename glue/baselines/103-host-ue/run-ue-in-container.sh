@@ -1,7 +1,8 @@
 #!/bin/bash
-# Run ON 103. Start nr-uesoftmodem inside an already-running sine-user-* .
+# Start nr-uesoftmodem inside an already-running sine-user-* .
 # start_ut.py calls this when the catalog row has ue_autostart.
 # Carrier (PRB/band/μ/freq/ssb) comes from catalog common.ran via UE_* env.
+# Host payload is ut/oai-ran next to this script (follows the install directory).
 # Usage:
 #   ./run-ue-in-container.sh sine-user-vCA981
 #   UE_GNB=10.51.1.254 UE_BACKGROUND=1 ./run-ue-in-container.sh sine-user-5gG214
@@ -9,7 +10,10 @@
 # 5gG214 uses 10.51.1.254 so rfsim leaves via usl_from toward gsCQ.
 set -euo pipefail
 CNAME=${1:?usage: $0 sine-user-vCA981}
-OAI=${OAI:-/home/ut/oai-ran}
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Override with OAI= only for a tree outside this install.
+OAI=${OAI:-"$HERE/oai-ran"}
+# Inside the container the copy is always this path; LD_LIBRARY_PATH matches it.
 BUILD=/oai-ran/build
 UE_BACKGROUND=${UE_BACKGROUND:-0}
 
@@ -64,6 +68,13 @@ UE_GNB_NG=${SINE_CN_GNB_NG:-${gnb_ng:-}}
 docker exec -u root "$CNAME" sh -c \
   'mkdir -p /dev/net; [ -c /dev/net/tun ] || mknod /dev/net/tun c 10 200; chmod 666 /dev/net/tun'
 
+if [[ ! -x "$OAI/build/nr-uesoftmodem" || ! -f "$OAI/conf/nrue.uicc.yaml" ]]; then
+  echo "soft UE payload missing under $OAI" >&2
+  echo "  need build/nr-uesoftmodem and conf/nrue.uicc.yaml (ut/oai-ran next to this script)" >&2
+  echo "  on the master: ./ut/stage_oai_ran.sh <openairinterface5g> && ./ut/pack_for_remote.sh" >&2
+  exit 1
+fi
+
 if ! docker exec "$CNAME" test -x "$BUILD/nr-uesoftmodem"; then
   docker exec "$CNAME" mkdir -p /oai-ran
   docker cp "$OAI/." "$CNAME:/oai-ran"
@@ -71,7 +82,9 @@ fi
 
 # Containers use --pid=host: docker exec pgrep sees EVERY host softmodem.
 # Scope the check to this container's cgroup via docker top.
-if docker top "$CNAME" -eo pid,cmd 2>/dev/null | grep -q '[n]r-uesoftmodem'; then
+# Skip zombies: user.py (PID 1) does not reap a powered-off softmodem.
+if docker top "$CNAME" -eo pid,stat,cmd 2>/dev/null \
+    | awk '$2 !~ /Z/ && /[n]r-uesoftmodem/ { found = 1 } END { exit !found }'; then
   echo "nr-uesoftmodem already running in $CNAME"
   exit 0
 fi
