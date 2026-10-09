@@ -64,6 +64,22 @@ _mm_sticky_lock = threading.Lock()
 # imsi -> (mm_state, monotonic timestamp of last real observation)
 _mm_sticky: dict[str, tuple[str, float]] = {}
 
+_access_lock = threading.Lock()
+_prime_lock = threading.Lock()
+_history_primed = False
+# imsi -> "CM-CONNECTED" | "CM-IDLE" (last N2 event; survives the short log window)
+_cm: dict[str, str] = {}
+# (ran_ue_ngap_id, amf_ue_ngap_id) -> imsi, from completed AMF table dumps
+_ngap_owner: dict[tuple[int, int], str] = {}
+# imsi -> {pdu_id, pdu_ip, pdu_state, ctx}
+_pdu: dict[str, dict[str, Any]] = {}
+# Epoch of the last SMF log slice we folded in. The next read continues from
+# there. A fixed 30-minute window drops a release that happened while the
+# page was idle, and the in-memory ACTIVE row never clears.
+_smf_cursor: float | None = None
+# decimal SMF context id (smf_ref) -> imsi
+_ctx_owner: dict[int, str] = {}
+
 # Lab defaults matching oai_db.sql seed / OAI softmodem Ki+OPc.
 AUTH_METHOD = "5G_AKA"
 ENC_PERMANENT_KEY = "fec86ba6eb707ed08905757b1bb44b8f"
@@ -119,8 +135,8 @@ _DEFAULT_LAB: dict[str, Any] = {
                     "name": "5gCQ01",
                     "ue_gw": "gsCQ",
                     "ue_gnb": "10.51.1.254",
-                    "lon": 106.484296,
-                    "lat": 29.608574,
+                    "lon": 106.653236,
+                    "lat": 30.294622,
                     "alt_m": 10.05,
                     "has_trajectory": False
             },
@@ -128,8 +144,8 @@ _DEFAULT_LAB: dict[str, Any] = {
                     "name": "5gCQ02",
                     "ue_gw": "gsCQ",
                     "ue_gnb": "10.51.1.254",
-                    "lon": 106.50687,
-                    "lat": 29.612038,
+                    "lon": 107.565101,
+                    "lat": 30.429055,
                     "alt_m": 10.05,
                     "has_trajectory": False
             },
@@ -137,71 +153,8 @@ _DEFAULT_LAB: dict[str, Any] = {
                     "name": "5gCQ03",
                     "ue_gw": "gsCQ",
                     "ue_gnb": "10.51.1.254",
-                    "lon": 106.53137,
-                    "lat": 29.595695,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000104": {
-                    "name": "5gCQ04",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.538152,
-                    "lat": 29.561805,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000105": {
-                    "name": "5gCQ05",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.513614,
-                    "lat": 29.525348,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000106": {
-                    "name": "5gCQ06",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.475704,
-                    "lat": 29.573426,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000107": {
-                    "name": "5gCQ07",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.45313,
-                    "lat": 29.569962,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000108": {
-                    "name": "5gCQ08",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.42863,
-                    "lat": 29.586305,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000109": {
-                    "name": "5gCQ09",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.421848,
-                    "lat": 29.620195,
-                    "alt_m": 10.05,
-                    "has_trajectory": False
-            },
-            "001010000000110": {
-                    "name": "5gCQ10",
-                    "ue_gw": "gsCQ",
-                    "ue_gnb": "10.51.1.254",
-                    "lon": 106.446386,
-                    "lat": 29.656652,
+                    "lon": 108.540718,
+                    "lat": 29.763095,
                     "alt_m": 10.05,
                     "has_trajectory": False
             }
@@ -588,12 +541,28 @@ ROW_RE = re.compile(
 )
 STATIC_IP_RE = re.compile(r'"ipv4Addr"\s*:\s*"([^"]+)"')
 # SMF assigns the live PDU address (often ignores UDR staticIpAddress).
-SMF_SUPI_RE = re.compile(r"imsi-(\d{15})")
+# The session dump prints "SUPI:" on its own line (not every imsi- URI).
+SMF_SUPI_LINE_RE = re.compile(r"SUPI:\s*imsi-(\d{15})")
+SMF_CTX_RE = re.compile(r"Generated a SMF Context ID (0x[0-9a-fA-F]+)")
+SMF_REF_RE = re.compile(r"smf_ref (\d+), method (modify|release)")
+SMF_RETRIEVE_RE = re.compile(r"Retrieve SMF context with SUPI imsi-(\d{15})")
+SMF_PDU_ID_RE = re.compile(r"PDU Session ID:\s*(\d+)")
 # Session allocation only — do not match SMF pool banner "PAA Ipv4: 10.0.1.2".
 SMF_PAA_RE = re.compile(
-    r"(?:PAA,\s*Ipv4 Address:|UE IPv4 Address)\s*(\d+\.\d+\.\d+\.\d+)",
+    r"(?:PAA,\s*Ipv4 Address:|PAA IPv4:|UE IPv4 Address)\s*(\d+\.\d+\.\d+\.\d+)",
     re.IGNORECASE,
 )
+SMF_RELEASED_MARK = "PDU Session Release SM Context accepted by UPFs"
+# Initial registration binds the NAS context; that is CM-CONNECTED on this AMF.
+AMF_ASSOC_RE = re.compile(r"Associating SUPI \(imsi-(\d{15})\) with NAS context")
+# N2 UE context gone. Ids are decimal; the UE table prints the same ids in hex.
+AMF_REL_RE = re.compile(
+    r"UE Context Release Complete ran_ue_ngap_id \((\d+)\) amf_ue_ngap_id \((\d+)\)"
+)
+# One-shot lookback so a CM-IDLE / PDU that happened before this process
+# started is still visible. Later polls only replay the short window.
+AMF_HISTORY_SINCE = os.environ.get("AMF_HISTORY_SINCE", "6h")
+SMF_HISTORY_SINCE = os.environ.get("SMF_HISTORY_SINCE", "6h")
 
 
 def db():
@@ -805,6 +774,138 @@ def parse_amf_ue_table(log_text: str) -> dict[str, dict[str, str]]:
     return latest
 
 
+def ngap_int(token: str | None) -> int | None:
+    """AMF table uses hex (0x12); context-release logs use decimal (18)."""
+    if token is None:
+        return None
+    text = str(token).strip()
+    if text in ("", "-", "None", "0"):
+        return None
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def apply_amf_access_log(
+    log_text: str,
+    cm: dict[str, str],
+    ngap_owner: dict[tuple[int, int], str],
+) -> None:
+    """Fold one AMF log slice into CM state.
+
+    This AMF build does not print a CM column. A RAN UE NGAP ID left in the
+    table is not connectivity: deregistered rows keep the old id. CM-CONNECTED
+    is the NAS associate on Initial UE Message. CM-IDLE is UE Context Release
+    Complete for that UE's current NGAP id pair.
+    """
+    current: dict[str, dict[str, str]] | None = None
+    for line in log_text.splitlines():
+        if "5GMM State" in line and "IMSI" in line:
+            current = {}
+            continue
+        if current is not None and "----" in line and "Index" not in line:
+            for imsi, row in current.items():
+                ran = ngap_int(row.get("ran_ue_ngap_id"))
+                amf_id = ngap_int(row.get("amf_ue_ngap_id"))
+                if ran is None or amf_id is None:
+                    continue
+                pair = (ran, amf_id)
+                for old, owner in list(ngap_owner.items()):
+                    if owner == imsi and old != pair:
+                        del ngap_owner[old]
+                ngap_owner[pair] = imsi
+            current = None
+            continue
+        if current is not None:
+            m = ROW_RE.search(line)
+            if m:
+                mm_state, imsi, guti, ran_id, amf_id, plmn, cell_id = m.groups()
+                current[imsi] = {
+                    "ran_ue_ngap_id": ran_id,
+                    "amf_ue_ngap_id": amf_id,
+                }
+                continue
+        assoc = AMF_ASSOC_RE.search(line)
+        if assoc:
+            cm[assoc.group(1)] = "CM-CONNECTED"
+            continue
+        rel = AMF_REL_RE.search(line)
+        if rel:
+            pair = (int(rel.group(1)), int(rel.group(2)))
+            imsi = ngap_owner.get(pair)
+            if imsi:
+                cm[imsi] = "CM-IDLE"
+
+
+def apply_smf_sessions(
+    log_text: str,
+    sessions: dict[str, dict[str, Any]],
+    ctx_owner: dict[int, str],
+) -> None:
+    """Fold one SMF log slice into PDU session state.
+
+    ACTIVE comes from the session dump (SUPI / PDU Session ID / PAA IPv4),
+    bound to the decimal smf_ref (same value as 'SMF Context ID').
+    'method modify' is an N4 update (including AN release while the session
+    stays anchored) and does not change PDU state. 'method release' plus
+    'accepted by UPFs' marks that context RELEASED.
+    """
+    pending_ctx: int | None = None
+    pending_imsi: str | None = None
+    pending_pdu: str | None = None
+    awaiting_release: str | None = None
+    release_ref: int | None = None
+    for line in log_text.splitlines():
+        ctx = SMF_CTX_RE.search(line)
+        if ctx:
+            pending_ctx = int(ctx.group(1), 16)
+            pending_imsi = None
+            pending_pdu = None
+            continue
+        supi = SMF_SUPI_LINE_RE.search(line)
+        if supi:
+            pending_imsi = supi.group(1)
+            continue
+        pdu = SMF_PDU_ID_RE.search(line)
+        if pdu and pending_imsi:
+            pending_pdu = pdu.group(1)
+            continue
+        paa = SMF_PAA_RE.search(line)
+        if paa and pending_imsi:
+            sessions[pending_imsi] = {
+                "pdu_id": int(pending_pdu) if pending_pdu else None,
+                "pdu_ip": paa.group(1),
+                "pdu_state": "ACTIVE",
+                "ctx": pending_ctx,
+            }
+            if pending_ctx is not None:
+                ctx_owner[pending_ctx] = pending_imsi
+            continue
+        ref = SMF_REF_RE.search(line)
+        if ref and ref.group(2) == "release":
+            release_ref = int(ref.group(1))
+            awaiting_release = ctx_owner.get(release_ref)
+            continue
+        found = SMF_RETRIEVE_RE.search(line)
+        if found and release_ref is not None:
+            awaiting_release = found.group(1)
+            ctx_owner[release_ref] = awaiting_release
+            continue
+        if SMF_RELEASED_MARK in line and awaiting_release:
+            sess = sessions.get(awaiting_release)
+            if sess is not None:
+                sess["pdu_state"] = "RELEASED"
+                sess["pdu_ip"] = None
+            awaiting_release = None
+            release_ref = None
+
+
+def registered_mm(mm: str | None) -> bool:
+    text = mm or ""
+    return "REGISTERED" in text and "DEREGISTERED" not in text
+
+
 def resolve_mm_state(imsi: str, live: dict[str, str]) -> str:
     """Prefer live AMF row; else hold last known state briefly.
 
@@ -824,77 +925,114 @@ def resolve_mm_state(imsi: str, live: dict[str, str]) -> str:
     return "UNKNOWN"
 
 
-def fetch_amf_status() -> dict[str, dict[str, str]]:
-    try:
-        proc = subprocess.run(
-            [
-                "docker",
-                "logs",
-                AMF_CONTAINER,
-                "--tail",
-                "4000",
-                "--since",
-                "5m",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"__error__": {"mm_state": f"amf_log_error: {exc}"}}
-
+def docker_logs(container: str, since: str, tail: str | None, timeout: float) -> str:
+    cmd = ["docker", "logs", container, "--since", since]
+    if tail:
+        cmd.extend(["--tail", tail])
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
     text = (proc.stdout or "") + "\n" + (proc.stderr or "")
     if proc.returncode != 0 and not text.strip():
-        return {
-            "__error__": {
-                "mm_state": f"docker logs failed rc={proc.returncode}",
-            }
-        }
+        raise RuntimeError(f"docker logs {container} failed rc={proc.returncode}")
+    return text
+
+
+def fetch_amf_status() -> dict[str, dict[str, str]]:
+    try:
+        text = docker_logs(AMF_CONTAINER, "5m", "4000", 8)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
+        return {"__error__": {"mm_state": f"amf_log_error: {exc}"}}
+    with _access_lock:
+        apply_amf_access_log(text, _cm, _ngap_owner)
     return parse_amf_ue_table(text)
 
 
 def parse_smf_pdu_ips(log_text: str) -> dict[str, str]:
-    """Map IMSI -> last observed PDU IPv4 from oai-smf logs.
+    """Map IMSI -> last ACTIVE PDU IPv4 from one SMF log slice.
 
-    SMF prints the allocated address (PAA), which is what lands on oaitun —
-    not the UDR staticIpAddress seed the Web UI used to show.
+    SMF prints the allocated address (PAA IPv4), which is what lands on
+    oaitun — not the UDR staticIpAddress seed.
     """
-    ips: dict[str, str] = {}
-    last_imsi: str | None = None
-    for line in log_text.splitlines():
-        sm = SMF_SUPI_RE.search(line)
-        if sm:
-            last_imsi = sm.group(1)
-        pm = SMF_PAA_RE.search(line)
-        if pm and last_imsi:
-            ips[last_imsi] = pm.group(1)
-    return ips
+    sessions: dict[str, dict[str, Any]] = {}
+    apply_smf_sessions(log_text, sessions, {})
+    return {
+        imsi: sess["pdu_ip"]
+        for imsi, sess in sessions.items()
+        if sess.get("pdu_state") == "ACTIVE" and sess.get("pdu_ip")
+    }
 
 
-def fetch_smf_pdu_ips() -> dict[str, str]:
+def _smf_read_args() -> tuple[str, float]:
+    """(docker --since, timeout). First read replays history; later reads follow."""
+    if _smf_cursor is None:
+        return SMF_HISTORY_SINCE, 25
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(0, _smf_cursor - 30)))
+    return since, 15
+
+
+def fetch_smf_sessions() -> None:
+    global _smf_cursor
+    since, timeout = _smf_read_args()
     try:
-        proc = subprocess.run(
-            [
-                "docker",
-                "logs",
-                SMF_CONTAINER,
-                "--tail",
-                "8000",
-                "--since",
-                "30m",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    if proc.returncode != 0 and not text.strip():
-        return {}
-    return parse_smf_pdu_ips(text)
+        text = docker_logs(SMF_CONTAINER, since, None, timeout)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+        return
+    with _access_lock:
+        apply_smf_sessions(text, _pdu, _ctx_owner)
+    _smf_cursor = time.time()
+
+
+def prime_access_history() -> None:
+    """Replay a few hours of AMF/SMF once per process.
+
+    The 5-minute AMF window is enough to refresh, and too short to notice a
+    context release that already happened. The replay runs before the short
+    window so a newer event in the short window still wins.
+    """
+    global _history_primed, _smf_cursor
+    with _prime_lock:
+        if _history_primed:
+            return
+        try:
+            amf_text = docker_logs(AMF_CONTAINER, AMF_HISTORY_SINCE, None, 25)
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):
+            amf_text = ""
+        try:
+            smf_text = docker_logs(SMF_CONTAINER, SMF_HISTORY_SINCE, None, 25)
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):
+            smf_text = ""
+        with _access_lock:
+            if amf_text:
+                apply_amf_access_log(amf_text, _cm, _ngap_owner)
+            if smf_text:
+                apply_smf_sessions(smf_text, _pdu, _ctx_owner)
+                _smf_cursor = time.time()
+            _history_primed = True
+
+
+def access_for(imsi: str, mm: str) -> dict[str, Any]:
+    with _access_lock:
+        registered = registered_mm(mm)
+        cm = _cm.get(imsi) if registered else None
+        sess = _pdu.get(imsi)
+        # AMF has already moved the UE to DEREGISTERED. A PDU row left over
+        # from the last session dump is not an active session.
+        if sess is not None and sess.get("pdu_state") == "ACTIVE" and not registered:
+            sess["pdu_state"] = "RELEASED"
+            sess["pdu_ip"] = None
+        view = dict(sess or {})
+    state = view.get("pdu_state")
+    return {
+        "cm_state": cm,
+        "pdu_state": state,
+        "pdu_id": view.get("pdu_id"),
+        "pdu_ip": view.get("pdu_ip") if state == "ACTIVE" else None,
+    }
 
 
 def _query_ut_hosts() -> dict[str, dict[str, Any]]:
@@ -942,8 +1080,9 @@ def fetch_ut_hosts() -> tuple[dict[str, dict[str, Any]], str | None]:
 def merge_ues() -> dict[str, Any]:
     lab = load_lab()
     subs = list_subscriptions()
+    prime_access_history()
     amf = fetch_amf_status()
-    smf_ips = fetch_smf_pdu_ips()
+    fetch_smf_sessions()
     ut_hosts, ut_host_error = fetch_ut_hosts()
     amf_error = None
     if "__error__" in amf:
@@ -953,8 +1092,7 @@ def merge_ues() -> dict[str, Any]:
     for s in subs:
         live = amf.get(s["imsi"]) or {}
         mm = resolve_mm_state(s["imsi"], live)
-        # PDU IP only while AMF still has the UE registered; SMF logs linger.
-        pdu = smf_ips.get(s["imsi"]) if mm == "5GMM-REGISTERED" else None
+        access = access_for(s["imsi"], mm)
         row = enrich_ue_row(
             s["imsi"],
             {
@@ -964,8 +1102,11 @@ def merge_ues() -> dict[str, Any]:
                 "cell_id": live.get("cell_id"),
                 "ran_ue_ngap_id": live.get("ran_ue_ngap_id"),
                 "amf_ue_ngap_id": live.get("amf_ue_ngap_id"),
-                # Live PDU address from SMF; static_ip remains the UDR seed.
-                "pdu_ip": pdu,
+                # PDU address only while the session is ACTIVE. static_ip is the UDR seed.
+                "cm_state": access["cm_state"],
+                "pdu_state": access["pdu_state"],
+                "pdu_id": access["pdu_id"],
+                "pdu_ip": access["pdu_ip"],
             },
             lab,
         )

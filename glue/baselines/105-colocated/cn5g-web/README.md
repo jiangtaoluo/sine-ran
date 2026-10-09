@@ -31,7 +31,9 @@ sudo systemctl enable --now oai-cn5g-web
 - **只读状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
 - **Core**：上排静态配置（PLMN / DNN / SST / AMF·SMF·UPF·DN IP）；下排容器健康指示灯（AMF、SMF、UPF、DNN、PE 等，绿=健康运行）。
 - **gNB**：实时状态 + AMF NG；**Host** 列在表末（`lab.json` `host` / `host_ip`）。
-- **连接状态**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
+- **5GMM**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
+- **CM**：这版 AMF 表没有 CM 列，表里的 RAN UE NGAP ID 在注销后仍会留着，不能当成在线。`CM-CONNECTED` 来自 `Associating SUPI … with NAS context`（Initial UE Message）；`CM-IDLE` 来自 `UE Context Release Complete`（与表中的 NGAP ID 对上）。USL 断开后常见的是 **5GMM 仍为 REGISTERED、CM 变为 IDLE**。进程启动时回放约 6h（`AMF_HISTORY_SINCE`），之后靠短窗口增量，状态记在进程里。
+- **PDU**：解析 `docker logs oai-smf`。`ACTIVE #n` 是会话仍锚定（含 PAA IPv4）；N4 `method modify`（含 AN release）不拆会话。`method release` 且 UPF 接受后为 `RELEASED`。UE IP 只在 `ACTIVE` 时显示。`SMF_HISTORY_SINCE` 默认 `6h`。
 - 订阅增删仍可用 API（`POST` / `DELETE /api/ues`），或直接改 MySQL。
 
 ## API
@@ -67,6 +69,11 @@ sudo systemctl enable --now oai-cn5g-web
 
 | 列 | 来源 |
 |---|---|
+| 5GMM | AMF UE context 表。注册成功，不等于空口还在 |
+| CM | N2：`CM-CONNECTED` / `CM-IDLE`。未注册或尚未看到事件时为 `—` |
+| PDU | SMF：`ACTIVE #会话号` / `RELEASED`。会话可以在 CM-IDLE 时仍然锚定 |
+| UE IP | SMF 分配的 PAA IPv4，仅 PDU `ACTIVE` 时显示 |
+| RAN ID / AMF ID | AMF 表中的 RAN UE NGAP ID、AMF UE NGAP ID（十六进制） |
 | Name / GW / gNB | `lab.json` inventory（缺省仅 GW/gNB 用实验室默认） |
 | RAN | band · DL MHz · PRB · μ（同源 catalog `common.ran`） |
 | Channel | AWGN · ploss |

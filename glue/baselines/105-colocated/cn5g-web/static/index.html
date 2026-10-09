@@ -203,7 +203,11 @@
     col.c-imsi { width: 15ch; }
     col.c-ll   { width: 22ch; }
     col.c-mm   { width: 22ch; }
+    col.c-cm   { width: 16ch; }
+    col.c-pdu  { width: 14ch; }
     col.c-ip   { width: 13ch; }
+    col.c-ranid { width: 10ch; }
+    col.c-amfid { width: 10ch; }
     col.c-gw   { width: 7ch; }
     col.c-gnb  { width: 14ch; }
     col.c-ran  { width: 22ch; }
@@ -272,6 +276,7 @@
     }
     .state.reg { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
     .state.dereg { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+    .state.idle { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
     .state.unk { color: var(--muted); border-color: var(--line); }
     .err { color: var(--bad); margin: 0.35rem 0 0; font-size: 0.85rem; }
     code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.9em; }
@@ -349,7 +354,11 @@
             <col class="c-imsi" />
             <col class="c-ll" />
             <col class="c-mm" />
+            <col class="c-cm" />
+            <col class="c-pdu" />
             <col class="c-ip" />
+            <col class="c-ranid" />
+            <col class="c-amfid" />
             <col class="c-gw" />
             <col class="c-gnb" />
             <col class="c-ran" />
@@ -368,7 +377,11 @@
               <th>IMSI</th>
               <th>Lon / Lat</th>
               <th>5GMM</th>
+              <th>CM</th>
+              <th>PDU</th>
               <th>UE IP</th>
+              <th>RAN ID</th>
+              <th>AMF ID</th>
               <th>GW</th>
               <th>gNB</th>
               <th>RAN</th>
@@ -383,7 +396,7 @@
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr><td colspan="16" class="meta">…</td></tr>
+            <tr><td colspan="20" class="meta">…</td></tr>
           </tbody>
         </table>
       </div>
@@ -401,7 +414,7 @@
     const ueCount = document.getElementById('ueCount');
     const amfErr = document.getElementById('amfErr');
     const pageErr = document.getElementById('pageErr');
-    const COLS = 16;
+    const COLS = 20;
 
     const LAB = {
       ue_gw: 'gsCQ',
@@ -615,15 +628,43 @@
     function stateClass(s) {
       if (!s || s === 'UNKNOWN') return 'unk';
       if (s.includes('DEREGISTERED')) return 'dereg';
-      if (s.includes('REGISTERED') || s.includes('CONNECTED') || s.includes('IDLE')) return 'reg';
+      if (s.includes('REGISTERED')) return 'reg';
+      return 'unk';
+    }
+
+    function cmClass(s) {
+      if (s === 'CM-CONNECTED') return 'reg';
+      if (s === 'CM-IDLE') return 'idle';
+      return 'unk';
+    }
+
+    function pduClass(s) {
+      if (s === 'ACTIVE') return 'reg';
+      if (s === 'RELEASED') return 'idle';
       return 'unk';
     }
 
     function displayUeIp(u) {
+      if (u.pdu_state === 'ACTIVE' && u.pdu_ip) return u.pdu_ip;
+      if (u.pdu_state === 'RELEASED') return 'unspecified';
       const mm = u.mm_state || '';
       const registered = mm.includes('REGISTERED') && !mm.includes('DEREGISTERED');
       if (!registered) return 'unspecified';
       return u.pdu_ip || 'unspecified';
+    }
+
+    function displayPdu(u) {
+      if (u.pdu_state === 'ACTIVE') return u.pdu_id != null ? ('ACTIVE #' + u.pdu_id) : 'ACTIVE';
+      if (u.pdu_state === 'RELEASED') return 'RELEASED';
+      return '—';
+    }
+
+    function pduTitle(u) {
+      const parts = [];
+      if (u.pdu_state) parts.push(u.pdu_state);
+      if (u.pdu_id != null) parts.push('session ' + u.pdu_id);
+      if (u.pdu_ip) parts.push(u.pdu_ip);
+      return parts.join(' · ');
     }
 
     function locationText(u) {
@@ -677,7 +718,11 @@
         const name = dash(u.name);
         const loc = locationText(u);
         const locTitle = locationTitle(u);
+        const cm = u.cm_state || '—';
+        const pdu = displayPdu(u);
         const ip = displayUeIp(u);
+        const ranId = dash(u.ran_ue_ngap_id);
+        const amfId = dash(u.amf_ue_ngap_id);
         const gw = dash(u.ue_gw);
         const gnb = dash(u.ue_gnb);
         const ran = ranParts(u);
@@ -696,7 +741,11 @@
           '<td title="' + esc(u.imsi) + '"><code>' + esc(u.imsi) + '</code></td>' +
           '<td title="' + esc(locTitle) + '"><code>' + esc(loc) + '</code></td>' +
           '<td title="' + esc(mm) + '"><span class="state ' + stateClass(mm) + '">' + esc(mm) + '</span></td>' +
+          '<td title="' + esc(cm) + '"><span class="state ' + cmClass(u.cm_state) + '">' + esc(cm) + '</span></td>' +
+          '<td title="' + esc(pduTitle(u) || pdu) + '"><span class="state ' + pduClass(u.pdu_state) + '">' + esc(pdu) + '</span></td>' +
           '<td title="' + esc(ip) + '"><code>' + esc(ip) + '</code></td>' +
+          '<td title="' + esc(ranId) + '"><code>' + esc(ranId) + '</code></td>' +
+          '<td title="' + esc(amfId) + '"><code>' + esc(amfId) + '</code></td>' +
           '<td title="' + esc(gw) + '">' + esc(gw) + '</td>' +
           '<td title="' + esc(gnb) + '"><code>' + esc(gnb) + '</code></td>' +
           '<td title="' + esc(ran) + '">' + esc(ran) + '</td>' +

@@ -39,8 +39,8 @@
       "name": "5gCQ01",
       "ue_gw": "gsCQ",
       "ue_gnb": "10.51.1.254",
-      "lon": 106.484296,
-      "lat": 29.608574,
+      "lon": 106.653236,
+      "lat": 30.294622,
       "alt_m": 10.05,
       "has_trajectory": false
     },
@@ -48,8 +48,8 @@
       "name": "5gCQ02",
       "ue_gw": "gsCQ",
       "ue_gnb": "10.51.1.254",
-      "lon": 106.50687,
-      "lat": 29.612038,
+      "lon": 107.565101,
+      "lat": 30.429055,
       "alt_m": 10.05,
       "has_trajectory": false
     },
@@ -57,71 +57,8 @@
       "name": "5gCQ03",
       "ue_gw": "gsCQ",
       "ue_gnb": "10.51.1.254",
-      "lon": 106.53137,
-      "lat": 29.595695,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000104": {
-      "name": "5gCQ04",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.538152,
-      "lat": 29.561805,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000105": {
-      "name": "5gCQ05",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.513614,
-      "lat": 29.525348,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000106": {
-      "name": "5gCQ06",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.475704,
-      "lat": 29.573426,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000107": {
-      "name": "5gCQ07",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.45313,
-      "lat": 29.569962,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000108": {
-      "name": "5gCQ08",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.42863,
-      "lat": 29.586305,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000109": {
-      "name": "5gCQ09",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.421848,
-      "lat": 29.620195,
-      "alt_m": 10.05,
-      "has_trajectory": false
-    },
-    "001010000000110": {
-      "name": "5gCQ10",
-      "ue_gw": "gsCQ",
-      "ue_gnb": "10.51.1.254",
-      "lon": 106.446386,
-      "lat": 29.656652,
+      "lon": 108.540718,
+      "lat": 29.763095,
       "alt_m": 10.05,
       "has_trajectory": false
     }
