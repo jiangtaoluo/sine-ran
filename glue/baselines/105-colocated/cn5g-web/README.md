@@ -1,6 +1,6 @@
 # oai-cn5g Web UI（9999）
 
-105 上的轻量 sidecar：只读展示核心网 / gNB / UE 状态（5GMM 来自 `oai-amf` 日志）。订阅增删走 API 或 MySQL。**不改** `oai-cn5g` compose/镜像。
+105 上的轻量 sidecar：展示核心网 / gNB / UE 状态（5GMM 来自 `oai-amf` 日志），并可复位网元、清除残留会话、强制关闭已附着的 5G UE。订阅增删走 API 或 MySQL。**不改** `oai-cn5g` compose/镜像。
 
 ## 地址
 
@@ -28,8 +28,9 @@ sudo systemctl enable --now oai-cn5g-web
 
 ## 行为
 
-- **只读状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
-- **Core**：上排静态配置（PLMN / DNN / SST / AMF·SMF·UPF·DN IP）；下排容器健康指示灯（AMF、SMF、UPF、DNN、PE 等，绿=健康运行）。
+- **状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
+- **Core**：上排静态配置（PLMN / DNN / SST / AMF·SMF·UPF·DN IP）；下排容器健康指示灯（AMF、SMF、UPF、DNN、PE 等，绿=健康运行）。右侧可 **清除残留会话**（先重启 UPF，再重启 SMF，AMF 不动）或单独复位 UPF / SMF / AMF。复位会拆掉在线会话，页面会等到容器健康（没有健康检查则等到 running）。
+- **UE 强制关机**：已附着的行可以强制关机。网管按 UtRegistry 里的容器名，在 UT 宿主机上先写入 `/tmp/sine-ue-watch.stop`，再 `docker update --restart=no`、`docker kill`、`docker rm -f`。不等待 NAS 注销，核心网里的会话可能还在，需要再清除残留会话。远端宿主机走 `ssh`（`UT_SSH_USER`，默认 `ut`，BatchMode）。
 - **gNB**：实时状态 + AMF NG；**Host** 列在表末（`lab.json` `host` / `host_ip`）。
 - **5GMM**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
 - **CM**：这版 AMF 表没有 CM 列，表里的 RAN UE NGAP ID 在注销后仍会留着，不能当成在线。`CM-CONNECTED` 来自 `Associating SUPI … with NAS context`（Initial UE Message）；`CM-IDLE` 来自 `UE Context Release Complete`（与表中的 NGAP ID 对上）。USL 断开后常见的是 **5GMM 仍为 REGISTERED、CM 变为 IDLE**。进程启动时回放约 6h（`AMF_HISTORY_SINCE`），之后靠短窗口增量，状态记在进程里。
@@ -43,6 +44,8 @@ sudo systemctl enable --now oai-cn5g-web
 - `GET /api/ues` — 订阅 + AMF/SMF 状态；每行附带 `name`/`ue_gw`/`ue_gnb`/RAN/AMF
 - `POST /api/ues` — body 可选 `{"imsi":"001010000000005"}`（API 保留，UI 不提供）
 - `DELETE /api/ues/<imsi>`
+- `POST /api/cn/reset` — body `{"target":"sessions"|"upf"|"smf"|"amf"}`。`sessions` 依次 `docker restart` UPF、SMF。忙时 409，失败 502。
+- `POST /api/ues/<imsi>/poweroff` — 强制关闭该 IMSI 在 UtRegistry 中的 UT 容器。不接受客户端传入的容器名。
 
 ## 页面布局
 
@@ -79,7 +82,8 @@ sudo systemctl enable --now oai-cn5g-web
 | Channel | AWGN · ploss |
 | DNN / SST | MySQL 订阅；缺省回落 lab |
 | AMF | lab 默认 `192.168.70.132` |
-| Host（末列） | SINE master Mongo `sine.UtRegistry` 中已 attach 的 UT：远端取 `host_ip`，本地 attach 显示 master IP；未运行显示 `—`。可用 inventory `host_ip` 静态兜底 |
+| Host | SINE master Mongo `sine.UtRegistry` 中已 attach 的 UT：远端取 `host_ip`，本地 attach 显示 master IP；未运行显示 `—`。可用 inventory `host_ip` 静态兜底 |
+| 操作（末列） | 已附着时可强制关机；未附着按钮不可用 |
 
 Host 列需要 `pymongo`，并能连到 master Mongo：环境变量 `SINE_MASTER_IP`（默认 `192.168.0.101`）、`SINE_MONGO_URI`（默认 `mongodb://$SINE_MASTER_IP:27017`），结果缓存 `UT_HOST_TTL_SEC`（默认 5s）。
 

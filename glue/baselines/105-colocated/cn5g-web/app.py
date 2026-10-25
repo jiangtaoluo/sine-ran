@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""oai-cn5g lab Web UI: show CN / gNB / UE status (AMF 5GMM); API still supports subscribe."""
+"""oai-cn5g lab Web UI: CN / gNB / UE status, NF reset, and UE force-off."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -28,6 +29,10 @@ MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "test")
 MYSQL_DB = os.environ.get("MYSQL_DB", "oai_db")
 AMF_CONTAINER = os.environ.get("AMF_CONTAINER", "oai-amf")
 SMF_CONTAINER = os.environ.get("SMF_CONTAINER", "oai-smf")
+UPF_CONTAINER = os.environ.get("UPF_CONTAINER", "oai-upf")
+UT_SSH_USER = os.environ.get("UT_SSH_USER", "ut")
+# Seconds to wait for a restarted NF to report healthy (or running, if it has no healthcheck).
+NF_READY_TIMEOUT_SEC = float(os.environ.get("NF_READY_TIMEOUT_SEC", "120"))
 GNB_UNIT = os.environ.get("GNB_UNIT", "oai-gnb")
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "9999"))
@@ -66,6 +71,8 @@ _mm_sticky: dict[str, tuple[str, float]] = {}
 
 _access_lock = threading.Lock()
 _prime_lock = threading.Lock()
+# One docker restart or UE force-off at a time. The HTTP handler blocks until it finishes.
+_cn_op_lock = threading.Lock()
 _history_primed = False
 # imsi -> "CM-CONNECTED" | "CM-IDLE" (last N2 event; survives the short log window)
 _cm: dict[str, str] = {}
@@ -1122,6 +1129,210 @@ def merge_ues() -> dict[str, Any]:
     }
 
 
+class OpBusy(RuntimeError):
+    """Another reset or force-off is still running."""
+
+
+class OpFailed(RuntimeError):
+    """docker or ssh finished with an error."""
+
+
+_DOCKER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_UE_CONTAINER_RE = re.compile(r"^sine-user-[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$")
+_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:_-]{0,253}$")
+_SSH_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+_SESSION_TARGETS = frozenset({"sessions", "session", "clear", "pdu", "residual"})
+
+_NF_READY_FMT = (
+    "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}\t{{.State.Status}}"
+)
+
+
+def _nf_name(key: str) -> str:
+    return {"amf": AMF_CONTAINER, "smf": SMF_CONTAINER, "upf": UPF_CONTAINER}[key]
+
+
+def reset_plan(target: str) -> list[str]:
+    """Containers to restart, in order.
+
+    Residual-session clear restarts UPF then SMF so PFCP reassociates and
+    stale SEIDs disappear. AMF stays up so NGAP to the gNB is not dropped.
+    """
+    key = str(target or "").strip().lower()
+    if key in _SESSION_TARGETS:
+        names = [_nf_name("upf"), _nf_name("smf")]
+    elif key in ("upf", "smf", "amf"):
+        names = [_nf_name(key)]
+    else:
+        raise ValueError("target must be sessions, upf, smf, or amf")
+    for name in names:
+        if not _DOCKER_NAME_RE.fullmatch(name or ""):
+            raise ValueError(f"unexpected container {name!r}")
+    return names
+
+
+def container_ready_line(line: str) -> bool:
+    """True when `docker inspect` reports healthy, or running with no healthcheck."""
+    text = (line or "").strip()
+    if "\t" not in text:
+        return False
+    health, state = text.split("\t", 1)
+    if state.strip().lower() != "running":
+        return False
+    return health.strip().lower() in ("healthy", "none", "")
+
+
+def canonical_ue_container(raw: str, name: str) -> str:
+    """UtRegistry stores the container hostname (`sine-user-<ut>`)."""
+    candidate = (raw or "").strip()
+    if _UE_CONTAINER_RE.fullmatch(candidate):
+        return candidate
+    fallback = f"sine-user-{name}" if name else ""
+    if _UE_CONTAINER_RE.fullmatch(fallback):
+        return fallback
+    raise ValueError(f"unexpected UE container {candidate or name!r}")
+
+
+def ue_force_off_script(container: str) -> str:
+    """Stop the in-container watchdog, then kill and remove the UT container.
+
+    `docker update --restart=no` runs before the kill so `--restart on-failure`
+    does not bring the container back. Failures of the first three steps are
+    ignored so a wedged container still reaches `docker rm -f`.
+    """
+    if not _UE_CONTAINER_RE.fullmatch(container or ""):
+        raise ValueError(f"unexpected UE container {container!r}")
+    name = shlex.quote(container)
+    return (
+        f"docker exec {name} sh -c 'touch /tmp/sine-ue-watch.stop' >/dev/null 2>&1 || true; "
+        f"docker update --restart=no {name} >/dev/null 2>&1 || true; "
+        f"docker kill --signal=KILL {name} >/dev/null 2>&1 || true; "
+        f"docker rm -f {name}"
+    )
+
+
+def ue_force_off_argv(host: str, container: str, *, local_ips: set[str]) -> list[str]:
+    """Local `sh -c` when the UE is on this host, otherwise `ssh ut@host`."""
+    script = ue_force_off_script(container)
+    dest = (host or "").strip()
+    if not dest or dest in local_ips or dest in ("localhost", "127.0.0.1"):
+        return ["sh", "-c", script]
+    if not _HOST_RE.fullmatch(dest):
+        raise ValueError(f"unexpected host {dest!r}")
+    user = UT_SSH_USER
+    if not _SSH_USER_RE.fullmatch(user or ""):
+        raise ValueError("unexpected UT_SSH_USER")
+    return [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        f"{user}@{dest}",
+        script,
+    ]
+
+
+def resolve_attached_ue(imsi: str) -> tuple[str, str, str]:
+    """Return (host_ip, container, name) for an attached UT. Never trust the client name."""
+    imsi = str(imsi or "").strip()
+    if not re.fullmatch(r"\d{15}", imsi):
+        raise ValueError("imsi must be 15 digits")
+    lab = load_lab()
+    inv = (lab.get("inventory") or {}).get(imsi) or {}
+    name = str(inv.get("name") or "")
+    hosts, err = fetch_ut_hosts()
+    info = hosts.get(name) if name else None
+    if not info:
+        hint = f" ({err})" if err else ""
+        raise ValueError(f"{name or imsi} is not attached{hint}")
+    container = canonical_ue_container(str(info.get("container") or ""), name)
+    host = str(info.get("host_ip") or inv.get("host_ip") or "")
+    return host, container, name or imsi
+
+
+def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise OpFailed(f"timed out running {argv[0]}") from exc
+
+
+def _acquire_op() -> None:
+    if not _cn_op_lock.acquire(blocking=False):
+        raise OpBusy("another core or UE operation is already running")
+
+
+def wait_nf_ready(name: str, timeout_s: float | None = None) -> str:
+    """Poll docker until the container is healthy, or running without a healthcheck."""
+    limit = NF_READY_TIMEOUT_SEC if timeout_s is None else timeout_s
+    deadline = time.monotonic() + limit
+    last = "missing"
+    while True:
+        proc = _run(
+            ["docker", "inspect", "-f", _NF_READY_FMT, name],
+            8,
+        )
+        last = (proc.stdout or "").strip() or (proc.stderr or "").strip() or "missing"
+        if proc.returncode == 0 and container_ready_line(last):
+            return last
+        if time.monotonic() >= deadline:
+            return last
+        time.sleep(2)
+
+
+def reset_core(target: str) -> dict[str, Any]:
+    names = reset_plan(target)
+    key = str(target or "").strip().lower()
+    action = "sessions" if key in _SESSION_TARGETS else key
+    _acquire_op()
+    try:
+        steps: list[dict[str, str]] = []
+        for name in names:
+            proc = _run(["docker", "restart", name], 90)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or "").strip()
+                raise OpFailed(detail or f"docker restart {name} failed")
+            ready = wait_nf_ready(name)
+            steps.append({"container": name, "ready": ready})
+            if not container_ready_line(ready):
+                raise OpFailed(f"{name} is not ready after restart ({ready})")
+        return {"ok": True, "target": action, "steps": steps}
+    finally:
+        _cn_op_lock.release()
+
+
+def force_off_ue(imsi: str) -> dict[str, Any]:
+    host, container, name = resolve_attached_ue(imsi)
+    _host_name, local_ip = _local_host_identity()
+    argv = ue_force_off_argv(host, container, local_ips={local_ip, "localhost", "127.0.0.1"})
+    _acquire_op()
+    try:
+        proc = _run(argv, 45)
+    finally:
+        _cn_op_lock.release()
+    detail = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        raise OpFailed(err or detail or f"force off {name} failed")
+    return {
+        "ok": True,
+        "imsi": imsi,
+        "name": name,
+        "host": host,
+        "container": container,
+        "detail": detail,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "oai-cn5g-web/1.0"
 
@@ -1195,6 +1406,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            if path == "/api/cn/reset":
+                body = self._read_json()
+                self._json(200, reset_core(str(body.get("target") or "")))
+                return
+            poweroff = re.fullmatch(r"/api/ues/(\d{15})/poweroff", path)
+            if poweroff:
+                self._json(200, force_off_ue(poweroff.group(1)))
+                return
             if path != "/api/ues":
                 self._json(404, {"error": "not found"})
                 return
@@ -1206,6 +1425,12 @@ class Handler(BaseHTTPRequestHandler):
                 imsi = None
             created = add_ue(imsi)
             self._json(201, created)
+        except json.JSONDecodeError:
+            self._json(400, {"error": "invalid json"})
+        except OpBusy as exc:
+            self._json(409, {"error": str(exc)})
+        except OpFailed as exc:
+            self._json(502, {"error": str(exc)})
         except ValueError as exc:
             self._json(400, {"error": str(exc)})
         except Exception as exc:

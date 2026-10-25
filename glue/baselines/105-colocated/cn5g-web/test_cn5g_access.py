@@ -132,5 +132,73 @@ class AccessParseTest(unittest.TestCase):
         self.assertEqual(sessions[IMSI]["pdu_state"], "RELEASED")
 
 
+class CoreOpsTest(unittest.TestCase):
+    def test_session_clear_restarts_upf_then_smf_and_leaves_amf(self):
+        plan = app.reset_plan("sessions")
+        self.assertEqual(plan, [app.UPF_CONTAINER, app.SMF_CONTAINER])
+        self.assertNotIn(app.AMF_CONTAINER, plan)
+        self.assertEqual(app.reset_plan("clear"), plan)
+        self.assertEqual(app.reset_plan("pdu"), plan)
+
+    def test_single_nf_reset(self):
+        self.assertEqual(app.reset_plan("upf"), [app.UPF_CONTAINER])
+        self.assertEqual(app.reset_plan("smf"), [app.SMF_CONTAINER])
+        self.assertEqual(app.reset_plan("amf"), [app.AMF_CONTAINER])
+
+    def test_reset_plan_rejects_unknown_target(self):
+        with self.assertRaises(ValueError):
+            app.reset_plan("mysql")
+        with self.assertRaises(ValueError):
+            app.reset_plan("oai-upf; rm -rf /")
+
+    def test_ready_line(self):
+        self.assertTrue(app.container_ready_line("healthy\trunning"))
+        self.assertTrue(app.container_ready_line("none\trunning"))
+        self.assertFalse(app.container_ready_line("starting\trunning"))
+        self.assertFalse(app.container_ready_line("unhealthy\trunning"))
+        self.assertFalse(app.container_ready_line("healthy\texited"))
+        self.assertFalse(app.container_ready_line("running"))
+
+    def test_force_off_script_stops_watchdog_before_kill(self):
+        script = app.ue_force_off_script("sine-user-5gCQ01")
+        self.assertLess(
+            script.index("touch /tmp/sine-ue-watch.stop"),
+            script.index("docker update --restart=no"),
+        )
+        self.assertLess(script.index("--restart=no"), script.index("docker kill"))
+        self.assertLess(script.index("docker kill"), script.index("docker rm -f"))
+        self.assertIn("|| true", script)
+
+    def test_force_off_rejects_client_container_names(self):
+        for bad in ("oai-amf", "sine-user-5gCQ01;reboot", "sine-user-../x", ""):
+            with self.assertRaises(ValueError):
+                app.ue_force_off_script(bad)
+
+    def test_force_off_argv_local_and_remote(self):
+        local = app.ue_force_off_argv(
+            "192.168.0.105", "sine-user-5gCQ01", local_ips={"192.168.0.105"}
+        )
+        self.assertEqual(local[0], "sh")
+        self.assertNotIn("ssh", local)
+        remote = app.ue_force_off_argv(
+            "192.168.0.103", "sine-user-5gCQ01", local_ips={"192.168.0.105"}
+        )
+        self.assertEqual(remote[0], "ssh")
+        self.assertIn("BatchMode=yes", remote)
+        self.assertEqual(remote[-2], f"{app.UT_SSH_USER}@192.168.0.103")
+        self.assertIn("sine-user-5gCQ01", remote[-1])
+        self.assertNotIn("192.168.0.103;", remote[-1])
+        with self.assertRaises(ValueError):
+            app.ue_force_off_argv(
+                "192.168.0.103;reboot", "sine-user-5gCQ01", local_ips=set()
+            )
+
+    def test_canonical_container_falls_back_to_sine_user_name(self):
+        self.assertEqual(app.canonical_ue_container("sine-user-5gCQ01", "5gCQ01"), "sine-user-5gCQ01")
+        self.assertEqual(app.canonical_ue_container("", "5gCQ01"), "sine-user-5gCQ01")
+        with self.assertRaises(ValueError):
+            app.canonical_ue_container("oai-amf", "")
+
+
 if __name__ == "__main__":
     unittest.main()

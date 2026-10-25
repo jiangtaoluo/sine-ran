@@ -115,6 +115,27 @@
       border: 1px solid var(--line);
       font-weight: 500;
     }
+    button.warn {
+      background: transparent;
+      color: var(--bad);
+      border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+    }
+    button.tiny {
+      padding: 0.18rem 0.45rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: transparent;
+      color: var(--bad);
+      border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent);
+    }
+    button:disabled { opacity: 0.45; cursor: wait; }
+    .ops {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
+      justify-content: flex-end;
+    }
     .cn-static {
       display: grid;
       gap: 0.35rem 1.25rem;
@@ -219,6 +240,7 @@
     col.c-cell { width: 10ch; }
     col.c-auth { width: 18ch; }
     col.c-uhost { width: 15ch; }
+    col.c-act { width: 10ch; }
     col.g-name { width: 12ch; }
     col.g-kind { width: 6ch; }
     col.g-host { width: 22ch; }
@@ -295,7 +317,16 @@
   </header>
   <main>
     <section class="panel cn-panel" aria-label="Core network">
-      <div class="section-head"><h2>Core (CN)</h2></div>
+      <div class="section-head">
+        <h2>Core (CN)</h2>
+        <div class="ops">
+          <button type="button" class="warn" id="clearSessions" data-op>清除残留会话</button>
+          <button type="button" class="ghost" id="resetUpf" data-op>复位 UPF</button>
+          <button type="button" class="ghost" id="resetSmf" data-op>复位 SMF</button>
+          <button type="button" class="ghost" id="resetAmf" data-op>复位 AMF</button>
+          <span class="meta" id="cnOp"></span>
+        </div>
+      </div>
       <div class="cn-static" id="cnStatic">loading…</div>
       <div class="cn-health" id="cnHealth" aria-label="Container health"></div>
     </section>
@@ -370,6 +401,7 @@
             <col class="c-cell" />
             <col class="c-auth" />
             <col class="c-uhost" />
+            <col class="c-act" />
           </colgroup>
           <thead>
             <tr>
@@ -393,10 +425,11 @@
               <th>Cell</th>
               <th>Last auth</th>
               <th>Host</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr><td colspan="20" class="meta">…</td></tr>
+            <tr><td colspan="21" class="meta">…</td></tr>
           </tbody>
         </table>
       </div>
@@ -414,7 +447,9 @@
     const ueCount = document.getElementById('ueCount');
     const amfErr = document.getElementById('amfErr');
     const pageErr = document.getElementById('pageErr');
-    const COLS = 20;
+    const COLS = 21;
+    const cnOp = document.getElementById('cnOp');
+    let opBusy = false;
 
     const LAB = {
       ue_gw: 'gsCQ',
@@ -712,6 +747,7 @@
       pageErr.hidden = true;
       if (!ues.length) {
         tbody.innerHTML = '<tr><td colspan="' + COLS + '" class="meta">暂无订阅</td></tr>';
+        applyOpBusy();
         return;
       }
       tbody.innerHTML = ues.map(u => {
@@ -757,8 +793,61 @@
           '<td title="' + esc(cell) + '">' + esc(cell) + '</td>' +
           '<td title="' + esc(auth) + '">' + esc(auth) + '</td>' +
           '<td title="' + esc(hostTitle) + '"><code>' + esc(host) + '</code></td>' +
+          '<td>' + poweroffButton(u) + '</td>' +
           '</tr>';
       }).join('');
+      applyOpBusy();
+    }
+
+    function poweroffButton(u) {
+      const attached = !!u.ut_container;
+      const title = attached
+        ? '停掉看门狗并删除 ' + u.ut_container + '，不等待 NAS 注销'
+        : '未附着，没有可关闭的容器';
+      return '<button type="button" class="tiny" data-poweroff data-attached="' + (attached ? '1' : '0') +
+        '" data-imsi="' + esc(u.imsi) + '" data-name="' + esc(u.name || u.imsi) +
+        '" title="' + esc(title) + '"' + (attached ? '' : ' disabled') + '>强制关机</button>';
+    }
+
+    function applyOpBusy() {
+      document.querySelectorAll('[data-op]').forEach(b => { b.disabled = opBusy; });
+      document.querySelectorAll('[data-poweroff]').forEach(b => {
+        b.disabled = opBusy || b.getAttribute('data-attached') !== '1';
+      });
+    }
+
+    function setBusy(on) {
+      opBusy = on;
+      applyOpBusy();
+    }
+
+    async function postJson(url, body) {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      let data = {};
+      try { data = await r.json(); } catch (_) { /* empty body */ }
+      if (!r.ok) throw new Error(data.error || r.statusText || String(r.status));
+      return data;
+    }
+
+    async function resetCore(target, label, confirmText) {
+      if (opBusy) return;
+      if (!window.confirm(confirmText)) return;
+      setBusy(true);
+      cnOp.textContent = label + '…';
+      try {
+        const data = await postJson('/api/cn/reset', { target: target });
+        const steps = (data.steps || []).map(s => s.container + ' ' + s.ready).join('；');
+        cnOp.textContent = label + '完成' + (steps ? '：' + steps : '');
+        refreshAll().catch(() => {});
+      } catch (err) {
+        cnOp.textContent = label + '失败：' + (err.message || err);
+      } finally {
+        setBusy(false);
+      }
     }
 
     function refreshAll() {
@@ -767,6 +856,40 @@
 
     document.getElementById('refreshBtn').addEventListener('click', () => {
       refreshAll().catch(console.error);
+    });
+    document.getElementById('clearSessions').addEventListener('click', () => {
+      resetCore(
+        'sessions',
+        '清除残留会话',
+        '将依次重启 UPF 和 SMF，现有 PDU 会话会拆掉，终端需要重新注册。AMF 保持运行。继续？'
+      );
+    });
+    document.getElementById('resetUpf').addEventListener('click', () => {
+      resetCore('upf', '复位 UPF', '将重启 UPF，在线用户面会话会中断。继续？');
+    });
+    document.getElementById('resetSmf').addEventListener('click', () => {
+      resetCore('smf', '复位 SMF', '将重启 SMF，在线 PDU 会话会中断。继续？');
+    });
+    document.getElementById('resetAmf').addEventListener('click', () => {
+      resetCore('amf', '复位 AMF', '将重启 AMF，gNB 的 NG 连接和已注册终端都会断开。继续？');
+    });
+    tbody.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-poweroff]');
+      if (!btn || opBusy || btn.disabled) return;
+      const imsi = btn.getAttribute('data-imsi') || '';
+      const name = btn.getAttribute('data-name') || imsi;
+      if (!window.confirm('强制关闭 ' + name + '？将停掉容器内看门狗并删除 UT 容器，不等待 NAS 注销。核心网里的会话可能残留，需要再清除。')) return;
+      setBusy(true);
+      cnOp.textContent = '正在强制关闭 ' + name + '…';
+      postJson('/api/ues/' + encodeURIComponent(imsi) + '/poweroff', {})
+        .then((data) => {
+          cnOp.textContent = (data.name || name) + ' 已强制关闭（' + (data.container || '') + '）';
+          refreshAll().catch(() => {});
+        })
+        .catch((err) => {
+          cnOp.textContent = '强制关闭失败：' + (err.message || err);
+        })
+        .finally(() => setBusy(false));
     });
     refreshAll().catch(err => {
       statusLine.textContent = 'error';
