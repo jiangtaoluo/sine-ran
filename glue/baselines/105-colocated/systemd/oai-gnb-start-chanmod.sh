@@ -1,8 +1,9 @@
 #!/bin/bash
-# Next start for the bent-pipe-leo-delay rfsim channel.
-# oai-gnb.service still runs oai-gnb-start.sh, so a gNB that is already up is left alone.
+# oai-gnb.service starts this script: chanmod sample channel plus telnet on 9090.
 set -euo pipefail
 cd /home/jet5g/openairinterface5g/build
+# nr-softmodem dlopens libtelnetsrv.so by basename.
+export LD_LIBRARY_PATH="/home/jet5g/openairinterface5g/build${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec ./nr-softmodem \
   -O /home/jet5g/openairinterface5g/ci-scripts/conf_files/gnb.sa.band78.24prb.rfsim.chanmod.yaml \
   --rfsim \

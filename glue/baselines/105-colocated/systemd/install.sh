@@ -6,6 +6,7 @@ mkdir -p /home/jet5g/ran-logs
 chown jet5g:jet5g /home/jet5g/ran-logs
 install -m 0755 "$HERE/oai-gnb-net.sh" /usr/local/sbin/oai-gnb-net.sh
 install -m 0755 "$HERE/oai-gnb-start.sh" /usr/local/sbin/oai-gnb-start.sh
+install -m 0755 "$HERE/oai-gnb-start-chanmod.sh" /usr/local/sbin/oai-gnb-start-chanmod.sh
 install -m 0644 "$HERE/oai-gnb.service" /etc/systemd/system/oai-gnb.service
 systemctl daemon-reload
 systemctl enable oai-gnb.service
