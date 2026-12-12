@@ -28,12 +28,13 @@ sudo systemctl enable --now oai-cn5g-web
 
 ## 行为
 
-- **状态页**：自上而下为核心网 → gNB 列表 → UE 列表（无添加/删除表单）。
+- **状态页**：自上而下为核心网 → gNB / UE（同一区域，tab 切换，一次只显示一张表）→ NAS 消息（无添加/删除表单）。gNB 与 UE 之间拖动分割线可改 NAS 区域高度，高度记在浏览器里；双击分割线恢复默认比例。
 - **Core**：上排静态配置（PLMN / DNN / SST / AMF·SMF·UPF·DN IP）；下排容器健康指示灯（AMF、SMF、UPF、DNN、PE 等，绿=健康运行）。右侧可 **清除残留会话**（先重启 UPF，再重启 SMF，AMF 不动）或单独复位 UPF / SMF / AMF。复位会拆掉在线会话，页面会等到容器健康（没有健康检查则等到 running）。
 - **UE 强制关机**：已附着的行可以强制关机。网管按 UtRegistry 里的容器名，在 UT 宿主机上先写入 `/tmp/sine-ue-watch.stop`，再 `docker update --restart=no`、`docker kill`、`docker rm -f`。不等待 NAS 注销，核心网里的会话可能还在，需要再清除残留会话。远端宿主机走 `ssh`（`UT_SSH_USER`，默认 `ut`，BatchMode）。
 - **gNB**：实时状态 + AMF NG；**Host** 列在表末（`lab.json` `host` / `host_ip`）。
 - **5GMM**：解析 `docker logs oai-amf` 里周期性的 UE context 表（`5GMM-REGISTERED` / `DEREGISTERED` 等）。只采纳完整 dump；UE 短暂从表中消失时（dereg→re-reg）保留最近已知状态约 60s（`MM_STICKY_SEC`），避免闪 `UNKNOWN`。
 - **CM**：这版 AMF 表没有 CM 列，表里的 RAN UE NGAP ID 在注销后仍会留着，不能当成在线。`CM-CONNECTED` 来自 `Associating SUPI … with NAS context`（Initial UE Message）；`CM-IDLE` 来自 `UE Context Release Complete`（与表中的 NGAP ID 对上）。USL 断开后常见的是 **5GMM 仍为 REGISTERED、CM 变为 IDLE**。进程启动时回放约 6h（`AMF_HISTORY_SINCE`），之后靠短窗口增量，状态记在进程里。
+- **NAS**：UE 表下方单独一张表，按时间从早到晚，最新一条在最下面，刷新后滚动停在最新消息。右侧 **导出** 下载当前列表的 CSV，**清除** 清空列表；清除时刻之前的日志不会再填回来，之后新出现的消息仍会显示。每条有 UTC 时间、UE、源、目的、层（N1，UE Context Release 为 N2）、消息名、内容（GUTI、NGAP ID、PDU Session ID、UE IPv4 等）。悬停显示路径和 AMF/SMF 日志原文。来自日志标记，不是抓包。每个 UE 最多保留 200 条。关机时先记 UE 的 `Deregistration Request`，AMF 发出接受后再记 `Deregistration Accept`。同一 IPv4 上再次建立 PDU 会话时，仍记一条新的 `PDU Session Establishment Accept`。`UE Context Release` 用来区分「空口放掉、NAS 没有退注册接受」，并按当时的 NGAP ID 归属，避免后一次注册把前一次释放盖掉。
 - **PDU**：解析 `docker logs oai-smf`。`ACTIVE #n` 是会话仍锚定（含 PAA IPv4）；N4 `method modify`（含 AN release）不拆会话。`method release` 且 UPF 接受后为 `RELEASED`。UE IP 只在 `ACTIVE` 时显示。`SMF_HISTORY_SINCE` 默认 `6h`。
 - 订阅增删仍可用 API（`POST` / `DELETE /api/ues`），或直接改 MySQL。
 
@@ -46,12 +47,14 @@ sudo systemctl enable --now oai-cn5g-web
 - `DELETE /api/ues/<imsi>`
 - `POST /api/cn/reset` — body `{"target":"sessions"|"upf"|"smf"|"amf"}`。`sessions` 依次 `docker restart` UPF、SMF。忙时 409，失败 502。
 - `POST /api/ues/<imsi>/poweroff` — 强制关闭该 IMSI 在 UtRegistry 中的 UT 容器。不接受客户端传入的容器名。
+- `POST /api/nas/clear` — 清空 NAS 列表，并记下清除时刻。
+- `GET /api/nas/export` — 下载当前 NAS 列表 CSV。
 
 ## 页面布局
 
 1. **Core (CN)**：静态配置一行 + 容器健康指示灯一行
-2. **gNB**：表格式列表（`lab.json` → `gnbs[]`；可多条；缺省时由 identity+ran+cn 合成一条）
-3. **UE**：订阅与 5GMM 状态表
+2. **gNB / UE**：同一块区域，tab 切换。gNB 是表格式列表（`lab.json` → `gnbs[]`；可多条；缺省时由 identity+ran+cn 合成一条）。UE 是订阅与 5GMM 状态表。
+3. **NAS**：全部已解析的空口消息，列是时间、UE、源、目的、层、消息、内容。与上方列表之间的分割线可上下拖动，调整 NAS 区域高度。
 
 `ran.prb` / `gnbs[].prb` 镜像 `ut/catalog.json` `common.ran`。
 

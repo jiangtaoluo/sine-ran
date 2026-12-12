@@ -21,6 +21,7 @@ import pymysql
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 LAB_PATH = Path(os.environ.get("LAB_JSON", str(ROOT / "lab.json")))
+NAS_CLEAR_PATH = Path(os.environ.get("NAS_CLEAR_PATH", str(ROOT / "nas-clear.json")))
 
 MYSQL_HOST = os.environ.get("MYSQL_HOST", "192.168.70.131")
 MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
@@ -80,6 +81,41 @@ _cm: dict[str, str] = {}
 _ngap_owner: dict[tuple[int, int], str] = {}
 # imsi -> {pdu_id, pdu_ip, pdu_state, ctx}
 _pdu: dict[str, dict[str, Any]] = {}
+# imsi -> recent air-interface NAS markers, oldest first. Survives the short
+# log window the same way CM does. Not a PCAP: only lines the AMF/SMF print
+# with a SUPI, plus the auth/SMC lines that follow that SUPI.
+_nas: dict[str, list[dict[str, str]]] = {}
+_nas_proc_imsi: str | None = None
+_nas_last_reg: str | None = None
+_nas_dereg_pending = False
+_nas_dereg_accept = False
+_nas_dereg_ts = ""
+_nas_dereg_log = ""
+# UTC second of the last NAS clear. Log lines at or before this stay hidden,
+# including after a process restart, so the 5s poll does not refill the list.
+_nas_cleared_at = ""
+_nas_clear_loaded = False
+NAS_KEEP = 200
+# Role names are filled with the UE name and gNB name when the page is built.
+_NAS_FLOW = {
+    "Registration Request": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Authentication Request": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "Authentication Response": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Authentication Reject": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "Security Mode Command": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "Security Mode Complete": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Registration Accept": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "Registration Complete": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Registration Reject": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "Service Request": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Service Reject": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "PDU Session Establishment Request": ("UE", "SMF", "N1", "UE → gNB → AMF → SMF"),
+    "PDU Session Establishment Accept": ("SMF", "UE", "N1", "SMF → AMF → gNB → UE"),
+    "PDU Session Release": ("SMF", "UE", "N1", "SMF → AMF → gNB → UE"),
+    "Deregistration Request": ("UE", "AMF", "N1", "UE → gNB → AMF"),
+    "Deregistration Accept": ("AMF", "UE", "N1", "AMF → gNB → UE"),
+    "UE Context Release": ("gNB", "AMF", "N2", "gNB → AMF"),
+}
 # Epoch of the last SMF log slice we folded in. The next read continues from
 # there. A fixed 30-minute window drops a release that happened while the
 # page was idle, and the in-memory ACTIVE row never clears.
@@ -562,9 +598,35 @@ SMF_PAA_RE = re.compile(
 SMF_RELEASED_MARK = "PDU Session Release SM Context accepted by UPFs"
 # Initial registration binds the NAS context; that is CM-CONNECTED on this AMF.
 AMF_ASSOC_RE = re.compile(r"Associating SUPI \(imsi-(\d{15})\) with NAS context")
+# Re-registration after AN release often skips "Associating SUPI" and only
+# updates the UC context / signals connectivity. Treat those as CM-CONNECTED
+# so the panel does not stick on CM-IDLE while RRC and PDU are up again.
+AMF_UC_UPDATE_RE = re.compile(r"Update UC context, SUPI imsi-(\d{15})")
+AMF_CONN_STATUS_RE = re.compile(
+    r"Signal the UE Connectivity Status Event notification for SUPI imsi-(\d{15})"
+)
+AMF_PDU_ESTAB_RE = re.compile(
+    r"Handle PDU Session Establishment Request \(SUPI imsi-(\d{15})"
+)
 # N2 UE context gone. Ids are decimal; the UE table prints the same ids in hex.
 AMF_REL_RE = re.compile(
     r"UE Context Release Complete ran_ue_ngap_id \((\d+)\) amf_ue_ngap_id \((\d+)\)"
+)
+# oai-amf v2.2.x prints these on the N1 path. Identity-bearing lines name the
+# SUPI; Authentication / Security Mode / Registration Complete do not, and
+# belong to the SUPI from the preceding Associating line.
+NAS_REG_ACCEPT_RE = re.compile(
+    r"UE \(IMSI (\d{15}), GUTI ([^,]*), current RAN ID (\d+), current AMF ID (\d+)\) "
+    r"has been registered to the network"
+)
+NAS_SVC_RE = re.compile(r"Key for PDU Session context: SUPI imsi-(\d{15})")
+NAS_PDU_REQ_RE = re.compile(
+    r"Handle PDU Session Establishment Request \(SUPI imsi-(\d{15})"
+    r"(?:, PDU Session ID (\d+))?"
+)
+NAS_DEL_RE = re.compile(r"Deleted nas_context associated SUPI imsi-(\d{15})")
+_LOG_TS_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s+"
 )
 # One-shot lookback so a CM-IDLE / PDU that happened before this process
 # started is still visible. Later polls only replay the short window.
@@ -803,7 +865,8 @@ def apply_amf_access_log(
 
     This AMF build does not print a CM column. A RAN UE NGAP ID left in the
     table is not connectivity: deregistered rows keep the old id. CM-CONNECTED
-    is the NAS associate on Initial UE Message. CM-IDLE is UE Context Release
+    is NAS associate, UC-context update, connectivity-status notify, or a
+    PDU establishment request (N1 is up). CM-IDLE is UE Context Release
     Complete for that UE's current NGAP id pair.
     """
     current: dict[str, dict[str, str]] | None = None
@@ -833,9 +896,14 @@ def apply_amf_access_log(
                     "amf_ue_ngap_id": amf_id,
                 }
                 continue
-        assoc = AMF_ASSOC_RE.search(line)
-        if assoc:
-            cm[assoc.group(1)] = "CM-CONNECTED"
+        connected = (
+            AMF_ASSOC_RE.search(line)
+            or AMF_UC_UPDATE_RE.search(line)
+            or AMF_CONN_STATUS_RE.search(line)
+            or AMF_PDU_ESTAB_RE.search(line)
+        )
+        if connected:
+            cm[connected.group(1)] = "CM-CONNECTED"
             continue
         rel = AMF_REL_RE.search(line)
         if rel:
@@ -843,6 +911,255 @@ def apply_amf_access_log(
             imsi = ngap_owner.get(pair)
             if imsi:
                 cm[imsi] = "CM-IDLE"
+
+
+def _line_clock(line: str) -> str:
+    m = _LOG_TS_RE.match(line)
+    if not m:
+        return ""
+    return m.group(1)
+
+
+def _log_excerpt(line: str) -> str:
+    m = _LOG_TS_RE.match(line)
+    text = (line[m.end():] if m else line).strip()
+    return text[:240]
+
+
+def _push_nas(
+    imsi: str,
+    name: str,
+    detail: str = "",
+    ts: str = "",
+    log: str = "",
+) -> None:
+    """Append one NAS marker. Caller holds _access_lock.
+
+    The history replay and the following short window overlap, so the same
+    timestamped line must not be stored twice.
+    """
+    if not imsi or not name:
+        return
+    _load_nas_clear()
+    if _nas_cleared_at and (not ts or ts <= _nas_cleared_at):
+        return
+    ev = _nas.setdefault(imsi, [])
+    if ts and any(
+        e["t"] == ts and e["name"] == name and e["detail"] == detail for e in ev
+    ):
+        return
+    if ev and not ts and ev[-1]["name"] == name and ev[-1]["detail"] == detail:
+        return
+    src, dst, layer, path = _NAS_FLOW.get(name, ("", "", "", ""))
+    ev.append(
+        {
+            "t": ts,
+            "name": name,
+            "detail": detail,
+            "content": detail,
+            "src": src,
+            "dst": dst,
+            "layer": layer,
+            "path": path,
+            "log": log,
+        }
+    )
+    if len(ev) > NAS_KEEP:
+        del ev[:-NAS_KEEP]
+
+
+def apply_nas_trace(log_text: str) -> None:
+    """Fold AMF N1 lines into a short per-UE NAS trace.
+
+    Registration Request is the SUPI bind. Authentication and Security Mode
+    follow that SUPI until Registration Accept. Service Request is the line
+    that names the SUPI while building Service Accept. A UE-initiated
+    deregistration records the request, then Deregistration Accept only when
+    the AMF encoded one. A switch-off request deletes the context without
+    that buffer. UE Context Release is N2, kept so a CM-IDLE that never sent
+    Deregistration Accept is visible. The NGAP pair is taken from the dump
+    that was current at that point in the log, so a later registration does
+    not hide an earlier release.
+    """
+    global _nas_proc_imsi, _nas_last_reg, _nas_dereg_pending, _nas_dereg_accept
+    global _nas_dereg_ts, _nas_dereg_log
+    owners: dict[tuple[int, int], str] = {}
+    dump: dict[str, dict[str, str]] | None = None
+    for raw in log_text.splitlines():
+        line = raw
+        ts = _line_clock(raw)
+        if "5GMM State" in line and "IMSI" in line:
+            dump = {}
+            continue
+        if dump is not None and "----" in line and "Index" not in line:
+            for imsi, row in dump.items():
+                ran = ngap_int(row.get("ran_ue_ngap_id"))
+                amf_id = ngap_int(row.get("amf_ue_ngap_id"))
+                if ran is None or amf_id is None:
+                    continue
+                pair = (ran, amf_id)
+                for old, owner in list(owners.items()):
+                    if owner == imsi and old != pair:
+                        del owners[old]
+                owners[pair] = imsi
+            dump = None
+            continue
+        if dump is not None:
+            row = ROW_RE.search(line)
+            if row:
+                dump[row.group(2)] = {
+                    "ran_ue_ngap_id": row.group(4),
+                    "amf_ue_ngap_id": row.group(5),
+                }
+            continue
+        assoc = AMF_ASSOC_RE.search(line)
+        if assoc:
+            _nas_proc_imsi = assoc.group(1)
+            _nas_dereg_pending = False
+            _nas_dereg_accept = False
+            _push_nas(_nas_proc_imsi, "Registration Request", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Sending Authentication Request with RAND" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Authentication Request", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Authentication successful by network!" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Authentication Response", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Create Authentication Reject and send to UE" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Authentication Reject", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Start Security Mode Control procedure" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Security Mode Command", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Handling Security Mode Complete" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Security Mode Complete", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Create Registration Reject and send to UE" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Registration Reject", ts=ts, log=_log_excerpt(raw))
+            _nas_proc_imsi = None
+            continue
+        accepted = NAS_REG_ACCEPT_RE.search(line)
+        if accepted:
+            imsi = accepted.group(1)
+            _nas_last_reg = imsi
+            _nas_proc_imsi = None
+            _push_nas(
+                imsi,
+                "Registration Accept",
+                detail=(
+                    f"GUTI {accepted.group(2).strip()} · "
+                    f"RAN UE NGAP ID {accepted.group(3)} · "
+                    f"AMF UE NGAP ID {accepted.group(4)}"
+                ),
+                ts=ts,
+                log=_log_excerpt(raw),
+            )
+            continue
+        if "Received Registration Complete message, processing" in line:
+            who = _nas_proc_imsi or _nas_last_reg
+            if who:
+                _push_nas(who, "Registration Complete", ts=ts, log=_log_excerpt(raw))
+                if who == _nas_last_reg:
+                    _nas_last_reg = None
+            continue
+        svc = NAS_SVC_RE.search(line)
+        if svc:
+            _push_nas(svc.group(1), "Service Request", ts=ts, log=_log_excerpt(raw))
+            continue
+        if "Send Service Reject with cause" in line and _nas_proc_imsi:
+            _push_nas(_nas_proc_imsi, "Service Reject", ts=ts, log=_log_excerpt(raw))
+            continue
+        pdu = NAS_PDU_REQ_RE.search(line)
+        if pdu:
+            detail = f"PDU Session ID {pdu.group(2)}" if pdu.group(2) else ""
+            _push_nas(
+                pdu.group(1),
+                "PDU Session Establishment Request",
+                detail=detail,
+                ts=ts,
+                log=_log_excerpt(raw),
+            )
+            continue
+        if "Handling UE-initiated De-registration Request" in line:
+            _nas_dereg_pending = True
+            _nas_dereg_accept = False
+            _nas_dereg_ts = ts
+            _nas_dereg_log = _log_excerpt(raw)
+            continue
+        if "De-registration Accept message buffer" in line and _nas_dereg_pending:
+            _nas_dereg_accept = True
+            continue
+        deleted = NAS_DEL_RE.search(line)
+        if deleted and _nas_dereg_pending:
+            _push_nas(
+                deleted.group(1),
+                "Deregistration Request",
+                detail=(
+                    ""
+                    if _nas_dereg_accept
+                    else "switch-off，AMF 未发送 Deregistration Accept"
+                ),
+                ts=_nas_dereg_ts or ts,
+                log=_nas_dereg_log or _log_excerpt(raw),
+            )
+            if _nas_dereg_accept:
+                _push_nas(
+                    deleted.group(1),
+                    "Deregistration Accept",
+                    ts=ts,
+                    log=_log_excerpt(raw),
+                )
+            _nas_dereg_pending = False
+            _nas_dereg_accept = False
+            _nas_dereg_ts = ""
+            _nas_dereg_log = ""
+            continue
+        rel = AMF_REL_RE.search(line)
+        if rel:
+            pair = (int(rel.group(1)), int(rel.group(2)))
+            imsi = owners.get(pair) or _ngap_owner.get(pair)
+            if imsi:
+                _push_nas(
+                    imsi,
+                    "UE Context Release",
+                    detail=(
+                        f"RAN UE NGAP ID {rel.group(1)} · "
+                        f"AMF UE NGAP ID {rel.group(2)}"
+                    ),
+                    ts=ts,
+                    log=_log_excerpt(raw),
+                )
+
+
+def _pdu_accept_is_reprint(imsi: str, detail: str, ts: str) -> bool:
+    """SMF reprints the session dump. Compare event times, not insertion order.
+
+    History replay stores every AMF request before the SMF dumps. A later
+    dump is a new Accept when a request or a release is newer than the last
+    Accept, even if the IPv4 address did not change.
+    """
+    last_accept: dict[str, str] | None = None
+    last_request_t = ""
+    last_release_t = ""
+    for ev in _nas.get(imsi) or []:
+        name = ev["name"]
+        when = ev.get("t") or ""
+        if name == "PDU Session Establishment Accept":
+            last_accept = ev
+        elif name == "PDU Session Establishment Request" and when >= last_request_t:
+            last_request_t = when
+        elif name == "PDU Session Release" and when >= last_release_t:
+            last_release_t = when
+    if last_accept is None or last_accept.get("detail") != detail:
+        return False
+    accept_t = last_accept.get("t") or ""
+    if last_release_t and last_release_t >= accept_t:
+        return False
+    if last_request_t and (
+        last_request_t > accept_t or (last_request_t == accept_t and ts > accept_t)
+    ):
+        return False
+    return True
 
 
 def apply_smf_sessions(
@@ -888,6 +1205,17 @@ def apply_smf_sessions(
             }
             if pending_ctx is not None:
                 ctx_owner[pending_ctx] = pending_imsi
+            # SMF reprints the session dump on every poll. A second Accept
+            # with the same address is the same session, not a new NAS message.
+            detail = f"UE IPv4 {paa.group(1)}"
+            if not _pdu_accept_is_reprint(pending_imsi, detail, _line_clock(line)):
+                _push_nas(
+                    pending_imsi,
+                    "PDU Session Establishment Accept",
+                    detail=detail,
+                    ts=_line_clock(line),
+                    log=_log_excerpt(line),
+                )
             continue
         ref = SMF_REF_RE.search(line)
         if ref and ref.group(2) == "release":
@@ -904,6 +1232,22 @@ def apply_smf_sessions(
             if sess is not None:
                 sess["pdu_state"] = "RELEASED"
                 sess["pdu_ip"] = None
+            prev = None
+            for ev in reversed(_nas.get(awaiting_release) or []):
+                if ev["name"] in (
+                    "PDU Session Establishment Accept",
+                    "PDU Session Release",
+                ):
+                    prev = ev
+                    break
+            if not (prev and prev["name"] == "PDU Session Release"):
+                _push_nas(
+                    awaiting_release,
+                    "PDU Session Release",
+                    detail="SMF 会话已释放",
+                    ts=_line_clock(line),
+                    log=_log_excerpt(line),
+                )
             awaiting_release = None
             release_ref = None
 
@@ -933,7 +1277,7 @@ def resolve_mm_state(imsi: str, live: dict[str, str]) -> str:
 
 
 def docker_logs(container: str, since: str, tail: str | None, timeout: float) -> str:
-    cmd = ["docker", "logs", container, "--since", since]
+    cmd = ["docker", "logs", "--timestamps", container, "--since", since]
     if tail:
         cmd.extend(["--tail", tail])
     proc = subprocess.run(
@@ -956,6 +1300,7 @@ def fetch_amf_status() -> dict[str, dict[str, str]]:
         return {"__error__": {"mm_state": f"amf_log_error: {exc}"}}
     with _access_lock:
         apply_amf_access_log(text, _cm, _ngap_owner)
+        apply_nas_trace(text)
     return parse_amf_ue_table(text)
 
 
@@ -1016,6 +1361,7 @@ def prime_access_history() -> None:
         with _access_lock:
             if amf_text:
                 apply_amf_access_log(amf_text, _cm, _ngap_owner)
+                apply_nas_trace(amf_text)
             if smf_text:
                 apply_smf_sessions(smf_text, _pdu, _ctx_owner)
                 _smf_cursor = time.time()
@@ -1033,12 +1379,15 @@ def access_for(imsi: str, mm: str) -> dict[str, Any]:
             sess["pdu_state"] = "RELEASED"
             sess["pdu_ip"] = None
         view = dict(sess or {})
+        nas = [dict(ev) for ev in (_nas.get(imsi) or [])]
+        nas.sort(key=lambda ev: ev.get("t") or "")
     state = view.get("pdu_state")
     return {
         "cm_state": cm,
         "pdu_state": state,
         "pdu_id": view.get("pdu_id"),
         "pdu_ip": view.get("pdu_ip") if state == "ACTIVE" else None,
+        "nas": nas,
     }
 
 
@@ -1122,11 +1471,117 @@ def merge_ues() -> dict[str, Any]:
         row["host_ip"] = ut.get("host_ip") or inv.get("host_ip")
         row["ut_container"] = ut.get("container")
         ues.append(row)
+    names = {str(row.get("imsi")): str(row.get("name") or row.get("imsi")) for row in ues}
     return {
         "ues": ues,
+        "nas": nas_timeline(lab, names),
         "amf_error": amf_error,
         "ut_host_error": ut_host_error,
     }
+
+
+def _load_nas_clear() -> None:
+    """Read the clear watermark once. Caller of _push_nas holds _access_lock."""
+    global _nas_cleared_at, _nas_clear_loaded
+    if _nas_clear_loaded:
+        return
+    _nas_clear_loaded = True
+    try:
+        data = json.loads(NAS_CLEAR_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        _nas_cleared_at = ""
+        return
+    _nas_cleared_at = str(data.get("cleared_at") or "")
+
+
+def clear_nas() -> dict[str, Any]:
+    """Drop the stored NAS list and remember the clear time.
+
+    Later log folds skip lines at or before this UTC second, so the page
+    poll does not put the cleared messages back.
+    """
+    global _nas_cleared_at, _nas_clear_loaded
+    cleared_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+    with _access_lock:
+        _nas.clear()
+        _nas_cleared_at = cleared_at
+        _nas_clear_loaded = True
+    NAS_CLEAR_PATH.write_text(
+        json.dumps({"cleared_at": cleared_at}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return {"ok": True, "cleared_at": cleared_at}
+
+
+def nas_csv(rows: list[dict[str, str]]) -> bytes:
+    """CSV of the NAS list, oldest first, with a UTF-8 BOM for Excel."""
+    import csv
+    import io
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["时间", "UE", "IMSI", "源", "目的", "层", "消息", "内容", "路径"])
+    for row in rows:
+        writer.writerow(
+            [
+                row.get("t") or "",
+                row.get("ue") or "",
+                row.get("imsi") or "",
+                row.get("src") or "",
+                row.get("dst") or "",
+                row.get("layer") or "",
+                row.get("name") or "",
+                row.get("content") or "",
+                row.get("path") or "",
+            ]
+        )
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def nas_export_rows() -> list[dict[str, str]]:
+    """Current NAS rows, after the same history fold the status page uses."""
+    data = merge_ues()
+    rows = data.get("nas") or []
+    return [dict(row) for row in rows]
+
+
+def nas_timeline(lab: dict[str, Any], names: dict[str, str]) -> list[dict[str, str]]:
+    """All stored NAS rows, oldest first, with UE and gNB names filled in."""
+    gnbs = lab.get("gnbs") or []
+    gnb = str((gnbs[0] or {}).get("name") or "gNB") if gnbs else "gNB"
+    rows: list[dict[str, str]] = []
+    with _access_lock:
+        stored = [
+            (imsi, dict(ev))
+            for imsi, events in _nas.items()
+            for ev in events
+        ]
+    for imsi, ev in stored:
+        ue = names.get(imsi) or imsi
+
+        def label(role: str) -> str:
+            if role == "UE":
+                return ue
+            if role == "gNB":
+                return gnb
+            return role
+
+        rows.append(
+            {
+                "t": ev.get("t") or "",
+                "imsi": imsi,
+                "ue": ue,
+                "src": label(ev.get("src") or ""),
+                "dst": label(ev.get("dst") or ""),
+                "layer": ev.get("layer") or "",
+                "name": ev.get("name") or "",
+                "content": ev.get("content") or ev.get("detail") or ev.get("name") or "",
+                "path": ev.get("path") or "",
+                "log": ev.get("log") or "",
+            }
+        )
+    rows.sort(key=lambda row: row.get("t") or "")
+    return rows[-400:]
 
 
 class OpBusy(RuntimeError):
@@ -1370,6 +1825,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ues":
                 self._json(200, merge_ues())
                 return
+            if path == "/api/nas/export":
+                stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+                body = nas_csv(nas_export_rows())
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="nas-{stamp}.csv"',
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/api/lab":
                 lab = load_lab()
                 self._json(
@@ -1409,6 +1878,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/cn/reset":
                 body = self._read_json()
                 self._json(200, reset_core(str(body.get("target") or "")))
+                return
+            if path == "/api/nas/clear":
+                self._json(200, clear_nas())
                 return
             poweroff = re.fullmatch(r"/api/ues/(\d{15})/poweroff", path)
             if poweroff:

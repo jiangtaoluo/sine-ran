@@ -68,22 +68,79 @@
       padding: 0.85rem 1.1rem;
     }
     .panel.cn-panel { flex: 0 0 auto; }
-    .panel.gnb-panel {
-      flex: 0 0 auto;
-      max-height: 28%;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      min-height: 6.5rem;
-    }
-    .panel.table-panel {
+    .panel.ran-panel {
       flex: 1 1 auto;
-      min-height: 0;
+      min-height: 8rem;
       display: flex;
       flex-direction: column;
       overflow: hidden;
       padding-bottom: 0.75rem;
     }
+    .tabs {
+      display: flex;
+      gap: 0.25rem;
+      flex: 0 0 auto;
+      margin: -0.15rem 0 0.55rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .tab {
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 0.28rem 0.7rem 0.4rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.4rem;
+    }
+    .tab[aria-selected="true"] {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
+    .tab .meta { font-weight: 500; }
+    .tab-pane {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .tab-pane[hidden] { display: none; }
+    .split {
+      flex: 0 0 12px;
+      margin: -0.35rem 0;
+      cursor: row-resize;
+      position: relative;
+      touch-action: none;
+      border-radius: 999px;
+    }
+    .split::after {
+      content: "";
+      position: absolute;
+      left: 28%;
+      right: 28%;
+      top: 5px;
+      height: 2px;
+      border-radius: 999px;
+      background: var(--line);
+    }
+    .split:hover::after,
+    .split:focus-visible::after,
+    .split.dragging::after {
+      background: var(--accent);
+    }
+    .split:focus-visible { outline: none; }
+    .panel.nas-panel {
+      flex: 0 0 42%;
+      min-height: 8rem;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding-bottom: 0.75rem;
+    }
+    .nas-panel td, .nas-panel th { white-space: nowrap; }
+    .nas-panel td.content { white-space: normal; min-width: 18rem; }
     .section-head {
       display: flex;
       align-items: baseline;
@@ -331,11 +388,12 @@
       <div class="cn-health" id="cnHealth" aria-label="Container health"></div>
     </section>
 
-    <section class="panel gnb-panel" aria-label="gNB list">
-      <div class="section-head">
-        <h2>gNB</h2>
-        <span class="meta" id="gnbCount"></span>
+    <section class="panel ran-panel" aria-label="gNB and UE">
+      <div class="tabs" role="tablist" aria-label="gNB 与 UE">
+        <button type="button" class="tab" role="tab" id="tab-gnb" aria-controls="pane-gnb" aria-selected="true">gNB <span class="meta" id="gnbCount"></span></button>
+        <button type="button" class="tab" role="tab" id="tab-ue" aria-controls="pane-ue" aria-selected="false" tabindex="-1">UE <span class="meta" id="ueCount"></span></button>
       </div>
+      <div class="tab-pane" role="tabpanel" id="pane-gnb" aria-labelledby="tab-gnb">
       <div class="table-wrap">
         <table>
           <colgroup>
@@ -371,13 +429,9 @@
           </tbody>
         </table>
       </div>
-    </section>
-
-    <section class="panel table-panel" aria-label="UE list">
-      <div class="section-head">
-        <h2>UE</h2>
-        <span class="meta" id="ueCount"></span>
       </div>
+
+      <div class="tab-pane" role="tabpanel" id="pane-ue" aria-labelledby="tab-ue" hidden>
       <div class="table-wrap">
         <table>
           <colgroup>
@@ -433,8 +487,40 @@
           </tbody>
         </table>
       </div>
+      </div>
       <p class="err" id="amfErr" hidden style="flex:0 0 auto"></p>
       <p class="err" id="pageErr" hidden style="flex:0 0 auto"></p>
+    </section>
+
+    <div class="split" id="nasSplit" role="separator" aria-orientation="horizontal" aria-label="调整 NAS 区域高度" aria-valuemin="0" aria-valuemax="100" tabindex="0"></div>
+
+    <section class="panel nas-panel" aria-label="NAS messages">
+      <div class="section-head">
+        <h2>NAS</h2>
+        <div class="ops">
+          <span class="meta" id="nasCount"></span>
+          <button type="button" class="ghost" id="exportNas">导出</button>
+          <button type="button" class="warn" id="clearNas">清除</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间 (UTC)</th>
+              <th>UE</th>
+              <th>源</th>
+              <th>目的</th>
+              <th>层</th>
+              <th>消息</th>
+              <th>内容</th>
+            </tr>
+          </thead>
+          <tbody id="nasBody">
+            <tr><td colspan="7" class="meta">…</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </main>
   <script>
@@ -448,6 +534,8 @@
     const amfErr = document.getElementById('amfErr');
     const pageErr = document.getElementById('pageErr');
     const COLS = 21;
+    const nasBody = document.getElementById('nasBody');
+    const nasCount = document.getElementById('nasCount');
     const cnOp = document.getElementById('cnOp');
     let opBusy = false;
 
@@ -602,7 +690,7 @@
 
     function renderGnbs() {
       const gnbs = LAB.gnbs.length ? LAB.gnbs : defaultGnbs();
-      gnbCount.textContent = gnbs.length + ' gNB';
+      gnbCount.textContent = String(gnbs.length);
       gnbBody.innerHTML = gnbs.map(g => {
         const name = dash(g.name);
         const kind = dash(g.kind || (g.mobility === 'fixed' ? 'TN' : ''));
@@ -673,6 +761,174 @@
       return 'unk';
     }
 
+    function renderNas(rows) {
+      const list = (rows || []).slice().sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+      nasRows = list;
+      nasCount.textContent = list.length ? (list.length + ' 条 · 新的在下') : '';
+      if (!list.length) {
+        nasBody.innerHTML = '<tr><td colspan="7" class="meta">尚无 NAS 记录</td></tr>';
+        return;
+      }
+      nasBody.innerHTML = list.map(e => {
+        const when = e.t || '—';
+        const ue = (e.ue || '—') + (e.imsi ? ' · ' + e.imsi : '');
+        const tip = [e.path, e.log].filter(Boolean).join('\n');
+        return '<tr title="' + esc(tip) + '">' +
+          '<td><code>' + esc(when) + '</code></td>' +
+          '<td title="' + esc(ue) + '">' + esc(e.ue || '—') + '</td>' +
+          '<td>' + esc(e.src || '—') + '</td>' +
+          '<td>' + esc(e.dst || '—') + '</td>' +
+          '<td>' + esc(e.layer || '—') + '</td>' +
+          '<td>' + esc(e.name || '—') + '</td>' +
+          '<td class="content">' + esc(e.content || '—') + '</td>' +
+          '</tr>';
+      }).join('');
+      pinNasLatest();
+    }
+
+    function pinNasLatest() {
+      const wrap = nasBody.closest('.table-wrap');
+      if (wrap) wrap.scrollTop = wrap.scrollHeight;
+    }
+
+    let nasRows = [];
+    const RAN_TAB_KEY = 'cn5g-ran-tab';
+    const NAS_HEIGHT_KEY = 'cn5g-nas-height';
+    const ranPanel = document.querySelector('.ran-panel');
+    const nasPanel = document.querySelector('.nas-panel');
+    const nasSplit = document.getElementById('nasSplit');
+    const tabGnb = document.getElementById('tab-gnb');
+    const tabUe = document.getElementById('tab-ue');
+    const paneGnb = document.getElementById('pane-gnb');
+    const paneUe = document.getElementById('pane-ue');
+
+    function showRanTab(name) {
+      const ue = name === 'ue';
+      tabGnb.setAttribute('aria-selected', ue ? 'false' : 'true');
+      tabUe.setAttribute('aria-selected', ue ? 'true' : 'false');
+      tabGnb.tabIndex = ue ? -1 : 0;
+      tabUe.tabIndex = ue ? 0 : -1;
+      paneGnb.hidden = ue;
+      paneUe.hidden = !ue;
+      try { localStorage.setItem(RAN_TAB_KEY, ue ? 'ue' : 'gnb'); } catch (_) { /* private mode */ }
+    }
+
+    function nasBounds() {
+      const top = ranPanel.getBoundingClientRect().top;
+      const bottom = nasPanel.getBoundingClientRect().bottom;
+      const avail = bottom - top - nasSplit.offsetHeight;
+      return {
+        avail: Math.max(0, avail),
+        minNas: 128,
+        minRan: 140,
+      };
+    }
+
+    function applyNasHeight(px, persist) {
+      const box = nasBounds();
+      const maxNas = Math.max(box.minNas, box.avail - box.minRan);
+      const height = Math.round(Math.max(box.minNas, Math.min(Number(px) || box.minNas, maxNas)));
+      nasPanel.style.flex = '0 0 ' + height + 'px';
+      nasPanel.style.height = height + 'px';
+      const pct = box.avail > 0 ? Math.round((height / box.avail) * 100) : 0;
+      nasSplit.setAttribute('aria-valuenow', String(pct));
+      if (persist) {
+        try { localStorage.setItem(NAS_HEIGHT_KEY, String(height)); } catch (_) { /* private mode */ }
+      }
+      return height;
+    }
+
+    function restoreNasHeight() {
+      let saved = '';
+      try { saved = localStorage.getItem(NAS_HEIGHT_KEY) || ''; } catch (_) { saved = ''; }
+      const box = nasBounds();
+      const fallback = Math.round(box.avail * 0.46);
+      applyNasHeight(saved ? Number(saved) : fallback, false);
+    }
+
+    function bindNasSplit() {
+      nasSplit.addEventListener('pointerdown', (ev) => {
+        if (ev.button != null && ev.button !== 0) return;
+        ev.preventDefault();
+        nasSplit.classList.add('dragging');
+        nasSplit.setPointerCapture(ev.pointerId);
+        const startY = ev.clientY;
+        const startH = nasPanel.getBoundingClientRect().height;
+        const move = (e) => { applyNasHeight(startH - (e.clientY - startY), false); };
+        const up = () => {
+          nasSplit.classList.remove('dragging');
+          nasSplit.removeEventListener('pointermove', move);
+          nasSplit.removeEventListener('pointerup', up);
+          nasSplit.removeEventListener('pointercancel', up);
+          applyNasHeight(nasPanel.getBoundingClientRect().height, true);
+          pinNasLatest();
+        };
+        nasSplit.addEventListener('pointermove', move);
+        nasSplit.addEventListener('pointerup', up);
+        nasSplit.addEventListener('pointercancel', up);
+      });
+      nasSplit.addEventListener('dblclick', () => {
+        try { localStorage.removeItem(NAS_HEIGHT_KEY); } catch (_) { /* private mode */ }
+        restoreNasHeight();
+        pinNasLatest();
+      });
+      nasSplit.addEventListener('keydown', (ev) => {
+        const step = ev.shiftKey ? 48 : 16;
+        const now = nasPanel.getBoundingClientRect().height;
+        if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          applyNasHeight(now + step, true);
+          pinNasLatest();
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          applyNasHeight(now - step, true);
+          pinNasLatest();
+        } else if (ev.key === 'Home') {
+          ev.preventDefault();
+          try { localStorage.removeItem(NAS_HEIGHT_KEY); } catch (_) { /* private mode */ }
+          restoreNasHeight();
+          pinNasLatest();
+        }
+      });
+    }
+
+    tabGnb.addEventListener('click', () => showRanTab('gnb'));
+    tabUe.addEventListener('click', () => showRanTab('ue'));
+    document.querySelector('.tabs').addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      const next = tabUe.getAttribute('aria-selected') === 'true' ? 'gnb' : 'ue';
+      showRanTab(next);
+      (next === 'ue' ? tabUe : tabGnb).focus();
+    });
+    try {
+      if (localStorage.getItem(RAN_TAB_KEY) === 'ue') showRanTab('ue');
+    } catch (_) { /* private mode */ }
+    bindNasSplit();
+    restoreNasHeight();
+
+    function csvCell(value) {
+      const text = String(value == null ? '' : value);
+      if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+      return text;
+    }
+
+    function downloadNasCsv(rows) {
+      const header = ['时间', 'UE', 'IMSI', '源', '目的', '层', '消息', '内容', '路径'];
+      const lines = [header.join(',')].concat((rows || []).map(e => [
+        e.t, e.ue, e.imsi, e.src, e.dst, e.layer, e.name, e.content, e.path
+      ].map(csvCell).join(',')));
+      const blob = new Blob(['\ufeff' + lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'nas-' + stamp + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(a.href);
+    }
+
     function pduClass(s) {
       if (s === 'ACTIVE') return 'reg';
       if (s === 'RELEASED') return 'idle';
@@ -737,7 +993,7 @@
       const ues = (data.ues || []).map(enrichLocal);
       const nGnb = (LAB.gnbs.length ? LAB.gnbs : defaultGnbs()).length;
       statusLine.textContent = nGnb + ' gNB · ' + ues.length + ' UE · ' + new Date().toLocaleTimeString();
-      ueCount.textContent = ues.length + ' UE';
+      ueCount.textContent = String(ues.length);
       if (data.amf_error) {
         amfErr.hidden = false;
         amfErr.textContent = 'AMF: ' + data.amf_error;
@@ -745,6 +1001,7 @@
         amfErr.hidden = true;
       }
       pageErr.hidden = true;
+      renderNas(data.nas || []);
       if (!ues.length) {
         tbody.innerHTML = '<tr><td colspan="' + COLS + '" class="meta">暂无订阅</td></tr>';
         applyOpBusy();
@@ -857,6 +1114,18 @@
     document.getElementById('refreshBtn').addEventListener('click', () => {
       refreshAll().catch(console.error);
     });
+    document.getElementById('exportNas').addEventListener('click', () => {
+      downloadNasCsv(nasRows);
+    });
+    document.getElementById('clearNas').addEventListener('click', () => {
+      if (!window.confirm('清除当前 NAS 消息列表？之后只显示新出现的消息。')) return;
+      postJson('/api/nas/clear', {})
+        .then(() => loadUes())
+        .catch((err) => {
+          pageErr.hidden = false;
+          pageErr.textContent = '清除 NAS 失败：' + (err.message || err);
+        });
+    });
     document.getElementById('clearSessions').addEventListener('click', () => {
       resetCore(
         'sessions',
@@ -895,6 +1164,10 @@
       statusLine.textContent = 'error';
       pageErr.hidden = false;
       pageErr.textContent = String(err.message || err);
+    });
+    window.addEventListener('resize', () => {
+      restoreNasHeight();
+      pinNasLatest();
     });
     setInterval(() => loadUes().catch(() => {}), 5000);
   </script>
